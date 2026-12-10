@@ -1,0 +1,6 @@
+[
+  {"id": "D1", "name": "Sam Ortiz", "vehicle": "wheelchair van", "seats": 4, "wheelchair_spots": 2, "shift_start": "07:00", "shift_end": "15:00", "phone": "555-0201"},
+  {"id": "D2", "name": "Priya Nair", "vehicle": "car", "seats": 3, "wheelchair_spots": 0, "shift_start": "08:00", "shift_end": "17:00", "phone": "555-0202"},
+  {"id": "D3", "name": "Marcus Lee", "vehicle": "wheelchair van", "seats": 3, "wheelchair_spots": 1, "shift_start": "10:00", "shift_end": "18:00", "phone": "555-0203"},
+  {"id": "D4", "name": "Elena Brooks", "vehicle": "car", "seats": 3, "wheelchair_spots": 0, "shift_start": "07:00", "shift_end": "13:00", "phone": "555-0204"}
+]

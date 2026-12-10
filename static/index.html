@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RideCare Coordinator</title>
+<style>
+  :root {
+    --bg: #f4f6f8; --panel: #ffffff; --ink: #1d2733; --muted: #5f6b7a; --line: #e2e7ee;
+    --brand: #1f6f8b; --brand-ink: #ffffff; --brand-soft: #e3f1f6;
+    --ok: #1e7b4f; --ok-soft: #e2f4ea; --warn: #9a6200; --warn-soft: #fff3d6;
+    --bad: #b3261e; --bad-soft: #fde7e5; --info: #3b5bab; --info-soft: #e7ecfa;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+           padding: 14px 20px; background: var(--brand); color: var(--brand-ink); }
+  header h1 { margin: 0; font-size: 19px; font-weight: 650; }
+  header p { margin: 2px 0 0; font-size: 13px; opacity: .85; }
+  .status-pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.18); white-space: nowrap; }
+  main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.15fr); gap: 16px; padding: 16px;
+         height: calc(100vh - 66px); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+           display: flex; flex-direction: column; min-height: 0; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .panel-head h2 { margin: 0; font-size: 15px; }
+  .panel-head small { color: var(--muted); }
+
+  /* chat */
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 88%; padding: 10px 13px; border-radius: 14px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--brand); color: var(--brand-ink); border-bottom-right-radius: 4px; }
+  .msg.bot { align-self: flex-start; background: #eef2f6; border-bottom-left-radius: 4px; }
+  .msg.bot.error { background: var(--bad-soft); color: var(--bad); }
+  .msg .tools { display: block; margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+  .steps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; font-size: 11.5px; white-space: normal; }
+  .steps .lbl { color: var(--muted); margin-right: 2px; }
+  .step { padding: 2px 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+  .step.plan { background: var(--info-soft); color: var(--info); }
+  .step.act { background: var(--warn-soft); color: var(--warn); }
+  .step.check { background: var(--ok-soft); color: var(--ok); }
+  .step.fail { background: var(--bad-soft); color: var(--bad); }
+  .arrow { color: var(--muted); }
+  .daytabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-right: 6px; }
+  .daytabs button { border: 0; background: none; padding: 4px 11px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+  .daytabs button.on { background: var(--brand); color: var(--brand-ink); }
+  .msg.thinking { color: var(--muted); font-style: italic; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; }
+  .chip { border: 1px solid var(--line); background: var(--panel); color: var(--brand); border-radius: 999px;
+          padding: 5px 11px; font-size: 13px; cursor: pointer; }
+  .chip:hover { background: var(--brand-soft); }
+  form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  #input { flex: 1; padding: 10px 12px; font: inherit; border: 1px solid var(--line); border-radius: 10px; }
+  #input:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
+  button.primary { background: var(--brand); color: var(--brand-ink); border: 0; border-radius: 10px; padding: 0 16px;
+                   font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px;
+                 font-size: 12.5px; color: var(--muted); cursor: pointer; }
+
+  /* board */
+  #board { flex: 1; overflow-y: auto; padding: 12px 16px 16px; }
+  .alerts { margin-bottom: 14px; }
+  .alert { display: flex; gap: 8px; align-items: flex-start; padding: 8px 11px; border-radius: 9px; margin-bottom: 6px;
+           font-size: 13.5px; background: var(--warn-soft); color: var(--warn); }
+  .alert.high { background: var(--bad-soft); color: var(--bad); }
+  .all-clear { padding: 8px 11px; border-radius: 9px; background: var(--ok-soft); color: var(--ok); font-size: 13.5px; margin-bottom: 14px; }
+  .appt { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .appt-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .appt-top strong { font-size: 14.5px; }
+  .time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: 12.5px; margin: 2px 0 8px; }
+  .need { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--info-soft);
+          color: var(--info); margin-left: 6px; vertical-align: 1px; }
+  .legs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .leg { background: #f7f9fb; border-radius: 8px; padding: 7px 9px; font-size: 12.5px; }
+  .leg .label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; }
+  .leg .detail { margin-top: 2px; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; margin-top: 4px; }
+  .s-scheduled { background: var(--info-soft); color: var(--info); }
+  .s-picked_up { background: var(--warn-soft); color: var(--warn); }
+  .s-dropped_off { background: var(--brand-soft); color: var(--brand); }
+  .s-home_safe { background: var(--ok-soft); color: var(--ok); }
+  .s-none { background: var(--bad-soft); color: var(--bad); }
+  .cancelled { margin-top: 5px; font-size: 11.5px; color: var(--muted); text-decoration: none; font-style: italic; }
+  .empty { color: var(--muted); text-align: center; padding: 30px 0; }
+
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; height: auto; }
+    .panel { min-height: 70vh; }
+    .legs { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>RideCare Coordinator</h1>
+    <p>Getting patients to appointments on time, and home safely.</p>
+  </div>
+  <span class="status-pill" id="status">Checking…</span>
+</header>
+
+<main>
+  <section class="panel" aria-label="Chat with RideCare">
+    <div class="panel-head">
+      <h2>Ask RideCare</h2>
+      <small>Group homes &amp; medical offices</small>
+    </div>
+    <div id="messages" aria-live="polite">
+      <div class="msg bot">Hi! I coordinate rides between group homes and clinics. Ask me who needs a ride, book one, or check that everyone got home safely.</div>
+    </div>
+    <div class="chips" id="chips">
+      <button class="chip">Plan tomorrow's rides</button>
+      <button class="chip">Who still needs a ride today?</button>
+      <button class="chip">Book George Novak a ride to his appointment</button>
+      <button class="chip">Is anyone not confirmed home safe?</button>
+      <button class="chip">Check today's schedule for problems</button>
+    </div>
+    <form id="form">
+      <input id="input" autocomplete="off" placeholder="e.g. Book a ride home for Ruth Alvarez" aria-label="Message">
+      <button class="primary" id="send" type="submit">Send</button>
+    </form>
+  </section>
+
+  <section class="panel" aria-label="Today's rides">
+    <div class="panel-head">
+      <div><h2 id="board-title">Today's Rides</h2><small id="board-date"></small></div>
+      <div>
+        <span class="daytabs" role="tablist" aria-label="Day">
+          <button id="day-today" class="on" data-day="today">Today</button><button id="day-tomorrow" data-day="tomorrow">Tomorrow</button>
+        </span>
+        <button class="ghost" id="reset" title="Put the sample rides back the way they started">Reset demo</button>
+      </div>
+    </div>
+    <div id="board"><div class="empty">Loading…</div></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const chatHistory = [];
+let busy = false;
+let boardDay = "today";
+// How each tool shows up in the agent's step trail (planning / acting / checking).
+const STEP = {
+  plan_day: ["Plan", "plan"], book_plan: ["Book plan", "act"], check_schedule: ["Self-check", "check"],
+  book_ride: ["Book ride", "act"], cancel_ride: ["Cancel ride", "act"], update_ride_status: ["Update status", "act"],
+  find_available_drivers: ["Find drivers", ""], estimate_trip: ["Estimate trip", ""], list_appointments: ["Look up appointments", ""],
+  get_patient: ["Look up patient", ""], rides_needing_attention: ["Check alerts", ""],
+};
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+function md(s) { // tiny, safe formatting: headings, **bold**, bullets; drops --- lines
+  return esc(s)
+    .replace(/^\s*(-{3,}|\*{3,})\s*$/gm, "")
+    .replace(/^\s*#{1,6}\s+(.+)$/gm, "<strong>$1</strong>")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/^\s*[*-]\s+/gm, "• ")
+    .replace(/\n{3,}/g, "\n\n");
+}
+
+function addMsg(role, text, extra = "") {
+  const div = document.createElement("div");
+  div.className = `msg ${role} ${extra}`.trim();
+  div.innerHTML = role === "bot" ? md(text) : esc(text);
+  $("messages").appendChild(div);
+  $("messages").scrollTop = $("messages").scrollHeight;
+  return div;
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  busy = true; $("send").disabled = true; $("input").value = "";
+  addMsg("user", text);
+  const thinking = addMsg("bot", "Checking rides…", "thinking");
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({message: text, history: chatHistory.slice(-12)}),
+    });
+    const data = await res.json();
+    thinking.remove();
+    const reply = data.reply || data.detail || "Something went wrong.";
+    const div = addMsg("bot", reply, data.error ? "error" : "");
+    if (data.tools_used && data.tools_used.length) {
+      const t = document.createElement("div");
+      t.className = "steps";
+      t.innerHTML = '<span class="lbl">Agent steps:</span>' + data.tools_used.map((x) => {
+        const [label, kind] = STEP[x.name] || [x.name.replace(/_/g, " "), ""];
+        return `<span class="step ${x.ok ? kind : "fail"}">${esc(label)}${x.ok ? "" : " ✗"}</span>`;
+      }).join('<span class="arrow">→</span>');
+      div.appendChild(t);
+      const days = data.tools_used.map((x) => (x.args || {}).date).filter(Boolean);
+      if (days.includes("tomorrow")) setDay("tomorrow");
+      else if (days.includes("today")) setDay("today");
+    }
+    if (!data.error) chatHistory.push({role: "user", text}, {role: "assistant", text: reply});
+  } catch (e) {
+    thinking.remove();
+    addMsg("bot", "I couldn't reach the server. Is the app still running?", "error");
+  } finally {
+    busy = false; $("send").disabled = false; $("input").focus();
+    loadBoard();
+  }
+}
+
+const NEED = {wheelchair: "Wheelchair", walker: "Walker"};
+
+function legHtml(label, ride, cancelled) {
+  if (!ride) {
+    const note = cancelled
+      ? `<div class="cancelled">${esc(cancelled.ride_id)} cancelled at ${esc(cancelled.cancelled_at)}: ${esc(cancelled.reason)}</div>` : "";
+    return `<div class="leg"><div class="label">${label}</div><div class="detail">No ride booked</div>
+    <span class="badge s-none">Needs ride</span>${note}</div>`;
+  }
+  return `<div class="leg"><div class="label">${label}</div>
+    <div class="detail">${esc(ride.driver)} · pickup ${esc(ride.pickup_time)} · ETA ${esc(ride.eta)}</div>
+    <span class="badge s-${esc(ride.status)}">${esc(ride.status_label)}</span> <span class="time">${esc(ride.ride_id)}</span></div>`;
+}
+
+async function loadBoard() {
+  try {
+    const data = await (await fetch("/api/board?date=" + boardDay)).json();
+    $("board-title").textContent = data.is_today ? "Today's Rides" : "Tomorrow's Rides";
+    const d = new Date(data.date + "T12:00:00");
+    $("board-date").textContent = d.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long"}) + (data.is_today ? " · as of " + data.now : "");
+    let html = "";
+    if (data.alerts.length) {
+      html += '<div class="alerts">' + data.alerts.map((a) =>
+        `<div class="alert ${a.severity}"><span>${a.severity === "high" ? "⚠" : "•"}</span><span>${esc(a.message)}</span></div>`).join("") + "</div>";
+    } else {
+      html += data.is_today
+        ? '<div class="all-clear">✓ All patients have rides and everyone due home is confirmed safe.</div>'
+        : '<div class="all-clear">✓ Every appointment has a ride there and a ride home.</div>';
+    }
+    html += data.appointments.map((a) => `
+      <div class="appt">
+        <div class="appt-top">
+          <strong>${esc(a.patient)}${NEED[a.mobility] ? `<span class="need">${NEED[a.mobility]}</span>` : ""}</strong>
+          <span class="time">${esc(a.start)}–${esc(a.end)}</span>
+        </div>
+        <div class="meta">${esc(a.group_home)} → ${esc(a.clinic)} · ${esc(a.reason)} · ${esc(a.appointment_id)}</div>
+        <div class="legs">${legHtml("To appointment", a.ride_to_appointment, a.cancelled_to_appointment)}${legHtml("Home", a.ride_home, a.cancelled_home)}</div>
+      </div>`).join("") || `<div class="empty">No appointments ${data.is_today ? "today" : "that day"}.</div>`;
+    $("board").innerHTML = html;
+  } catch (e) {
+    $("board").innerHTML = '<div class="empty">Couldn\'t load the board.</div>';
+  }
+}
+
+async function loadStatus() {
+  try {
+    const h = await (await fetch("/api/health")).json();
+    $("status").textContent = h.ai_key_set ? `AI ready · ${h.model}` : "AI key missing: board only";
+  } catch { $("status").textContent = "Server offline"; }
+}
+
+function setDay(day) {
+  boardDay = day;
+  $("day-today").classList.toggle("on", day === "today");
+  $("day-tomorrow").classList.toggle("on", day === "tomorrow");
+  loadBoard();
+}
+document.querySelectorAll(".daytabs button").forEach((b) => b.addEventListener("click", () => setDay(b.dataset.day)));
+
+$("form").addEventListener("submit", (e) => { e.preventDefault(); send($("input").value); });
+$("chips").addEventListener("click", (e) => { if (e.target.classList.contains("chip")) send(e.target.textContent); });
+$("reset").addEventListener("click", async () => {
+  if (!confirm("Reset all rides (today and tomorrow) to the original sample data?")) return;
+  await fetch("/api/reset", {method: "POST"});
+  loadBoard();
+});
+
+loadStatus();
+loadBoard();
+setInterval(loadBoard, 30000);
+$("input").focus();
+</script>
+</body>
+</html>

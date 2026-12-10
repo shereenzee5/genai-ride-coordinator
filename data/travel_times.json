@@ -1,0 +1,14 @@
+[
+  {"home_id": "GH1", "clinic_id": "C1", "minutes": 15},
+  {"home_id": "GH1", "clinic_id": "C2", "minutes": 25},
+  {"home_id": "GH1", "clinic_id": "C3", "minutes": 20},
+  {"home_id": "GH1", "clinic_id": "C4", "minutes": 10},
+  {"home_id": "GH2", "clinic_id": "C1", "minutes": 20},
+  {"home_id": "GH2", "clinic_id": "C2", "minutes": 15},
+  {"home_id": "GH2", "clinic_id": "C3", "minutes": 25},
+  {"home_id": "GH2", "clinic_id": "C4", "minutes": 30},
+  {"home_id": "GH3", "clinic_id": "C1", "minutes": 30},
+  {"home_id": "GH3", "clinic_id": "C2", "minutes": 20},
+  {"home_id": "GH3", "clinic_id": "C3", "minutes": 10},
+  {"home_id": "GH3", "clinic_id": "C4", "minutes": 15}
+]

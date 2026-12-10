@@ -1,0 +1,15 @@
+[
+  {"id": "A1", "patient_id": "P1", "clinic_id": "C1", "day": 0, "start": "08:30", "end": "09:15", "reason": "Routine check-up"},
+  {"id": "A2", "patient_id": "P2", "clinic_id": "C4", "day": 0, "start": "09:30", "end": "10:30", "reason": "Physical therapy"},
+  {"id": "A3", "patient_id": "P3", "clinic_id": "C3", "day": 0, "start": "10:00", "end": "10:45", "reason": "Eye exam"},
+  {"id": "A4", "patient_id": "P4", "clinic_id": "C2", "day": 0, "start": "11:00", "end": "12:00", "reason": "Follow-up visit"},
+  {"id": "A5", "patient_id": "P5", "clinic_id": "C4", "day": 0, "start": "13:00", "end": "14:00", "reason": "Physical therapy"},
+  {"id": "A6", "patient_id": "P6", "clinic_id": "C1", "day": 0, "start": "14:30", "end": "15:00", "reason": "Routine check-up"},
+  {"id": "A7", "patient_id": "P8", "clinic_id": "C2", "day": 0, "start": "15:30", "end": "16:15", "reason": "Follow-up visit"},
+  {"id": "A8", "patient_id": "P7", "clinic_id": "C3", "day": 1, "start": "09:00", "end": "09:45", "reason": "Eye exam"},
+  {"id": "A9", "patient_id": "P1", "clinic_id": "C4", "day": 1, "start": "11:00", "end": "12:00", "reason": "Physical therapy"},
+  {"id": "A10", "patient_id": "P4", "clinic_id": "C1", "day": 1, "start": "13:30", "end": "14:15", "reason": "Routine check-up"},
+  {"id": "A11", "patient_id": "P2", "clinic_id": "C3", "day": 1, "start": "09:00", "end": "09:45", "reason": "Eye exam"},
+  {"id": "A12", "patient_id": "P3", "clinic_id": "C2", "day": 1, "start": "10:30", "end": "11:15", "reason": "Follow-up visit"},
+  {"id": "A13", "patient_id": "P6", "clinic_id": "C1", "day": 1, "start": "15:00", "end": "15:30", "reason": "Routine check-up"}
+]

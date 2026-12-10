@@ -1,0 +1,37 @@
+{
+  "app_name": "ride-coordinator",
+  "title": "RideCare Coordinator",
+  "mode": "guided",
+  "provider": "gemini",
+  "model": "gemini-flash-lite-latest",
+  "created": "2026-12-05T03:32:35+00:00",
+  "status": "tested",
+  "tests": "39 passed",
+  "source_files": [
+    ".env.example",
+    ".gitignore",
+    "README.md",
+    "START.bat",
+    "agent.py",
+    "app.py",
+    "cli.py",
+    "data/appointments.json",
+    "data/clinics.json",
+    "data/drivers.json",
+    "data/group_homes.json",
+    "data/patients.json",
+    "data/rides.json",
+    "data/travel_times.json",
+    "instructions.md",
+    "requirements.txt",
+    "static/index.html",
+    "tests/test_app.py",
+    "tools.py"
+  ],
+  "fingerprint": "159ed040e8d163ecc54c53126e48211be8867a29412219085a6672376e5f73a8",
+  "updated": "2026-12-10T22:34:25+00:00",
+  "changes": [
+    "2026-12-04: added ride cancelling (cancel_ride tool, board shows cancelled rides)",
+    "2026-12-10: added Plan the day (plan_day, book_plan with approval, check_schedule self-check), Today/Tomorrow board switch, agent steps shown in chat"
+  ]
+}

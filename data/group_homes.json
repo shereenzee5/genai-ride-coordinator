@@ -1,0 +1,5 @@
+[
+  {"id": "GH1", "name": "Maple Grove Home", "address": "120 Maple St, Springfield", "phone": "555-0101"},
+  {"id": "GH2", "name": "Sunrise Cottage", "address": "48 Sunrise Ave, Springfield", "phone": "555-0102"},
+  {"id": "GH3", "name": "Willow Creek House", "address": "7 Willow Creek Rd, Springfield", "phone": "555-0103"}
+]

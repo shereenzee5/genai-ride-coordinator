@@ -1,0 +1,11 @@
+[
+  {"id": "R1", "appointment_id": "A1", "leg": "to", "driver_id": "D1", "pickup_time": "08:00", "eta": "08:15", "from_place": "GH1", "to_place": "C1", "status": "dropped_off"},
+  {"id": "R2", "appointment_id": "A1", "leg": "from", "driver_id": "D1", "pickup_time": "09:15", "eta": "09:30", "from_place": "C1", "to_place": "GH1", "status": "home_safe"},
+  {"id": "R3", "appointment_id": "A2", "leg": "to", "driver_id": "D4", "pickup_time": "09:05", "eta": "09:15", "from_place": "GH1", "to_place": "C4", "status": "dropped_off"},
+  {"id": "R4", "appointment_id": "A2", "leg": "from", "driver_id": "D4", "pickup_time": "10:30", "eta": "10:40", "from_place": "C4", "to_place": "GH1", "status": "scheduled"},
+  {"id": "R5", "appointment_id": "A3", "leg": "to", "driver_id": "D2", "pickup_time": "09:20", "eta": "09:45", "from_place": "GH2", "to_place": "C3", "status": "dropped_off"},
+  {"id": "R6", "appointment_id": "A4", "leg": "to", "driver_id": "D3", "pickup_time": "10:30", "eta": "10:45", "from_place": "GH2", "to_place": "C2", "status": "scheduled"},
+  {"id": "R7", "appointment_id": "A5", "leg": "to", "driver_id": "D2", "pickup_time": "12:30", "eta": "12:45", "from_place": "GH3", "to_place": "C4", "status": "scheduled"},
+  {"id": "R8", "appointment_id": "A5", "leg": "from", "driver_id": "D2", "pickup_time": "14:00", "eta": "14:15", "from_place": "C4", "to_place": "GH3", "status": "scheduled"},
+  {"id": "R9", "appointment_id": "A7", "leg": "to", "driver_id": "D3", "pickup_time": "15:00", "eta": "15:15", "from_place": "GH2", "to_place": "C2", "status": "scheduled"}
+]

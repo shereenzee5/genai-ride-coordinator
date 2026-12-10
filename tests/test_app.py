@@ -1,0 +1,397 @@
+"""Tests for RideCare Coordinator. The AI is faked, so no key or internet is needed.
+
+Run:  pytest -q
+"""
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import agent  # noqa: E402
+import app as app_module  # noqa: E402
+import tools  # noqa: E402
+
+DAY = datetime(2026, 12, 4, 7, 0)  # a fixed "now": 07:00, before any pickup
+
+
+@pytest.fixture(autouse=True)
+def fresh_store(tmp_path):
+    """Every test starts from the sample data, saving to a temporary folder."""
+    tools.reset_store(state_dir=tmp_path, now=DAY)
+    yield
+    tools.reset_store(state_dir=tmp_path, now=DAY)
+
+
+@pytest.fixture
+def client():
+    return TestClient(app_module.app)
+
+
+class FakeAI:
+    """Plays back scripted model replies and records what it was sent."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.calls = []
+
+    def generate(self, system, messages, tool_specs):
+        self.calls.append({"system": system, "messages": [dict(m) for m in messages]})
+        return self.replies.pop(0) if self.replies else {"text": "Done.", "tool_calls": [], "raw": None}
+
+
+def tool_call(name, **args):
+    return {"text": "", "tool_calls": [{"name": name, "args": args}], "raw": None}
+
+
+def answer(text):
+    return {"text": text, "tool_calls": [], "raw": None}
+
+
+# ------------------------------------------------------------------ server
+
+def test_health(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert "ai_key_set" in body
+
+
+def test_homepage_and_board(client):
+    assert client.get("/").status_code == 200
+    board = client.get("/api/board").json()
+    assert board["date"] == "2026-12-04"
+    assert len(board["appointments"]) == 7
+
+
+def test_reset_restores_sample_rides(client):
+    tools.book_ride("A6", "to", "D3")
+    assert len(tools.get_store().rides) == 10
+    client.post("/api/reset")
+    assert len(tools.get_store().rides) == 9
+
+
+# ------------------------------------------------------------------ tools
+
+def test_list_appointments_today_and_filters():
+    assert tools.list_appointments()["count"] == 7
+    assert tools.list_appointments("tomorrow")["count"] == 6
+    only = tools.list_appointments(patient="novak")
+    assert only["count"] == 1 and only["appointments"][0]["appointment_id"] == "A6"
+    gh2 = tools.list_appointments(group_home="Sunrise")
+    assert {a["patient"] for a in gh2["appointments"]} == {"Ruth Alvarez", "Harold Jenkins", "Frank Moreno"}
+
+
+def test_get_patient():
+    p = tools.get_patient("Harold")
+    assert p["mobility"] == "wheelchair"
+    assert "lift" in p["accessibility_notes"]
+    assert [a["appointment_id"] for a in p["upcoming_appointments"]] == ["A4", "A10"]
+    assert "error" in tools.call_tool("get_patient", {"patient": "Nobody Here"})
+
+
+def test_estimate_trip_uses_travel_table():
+    e = tools.estimate_trip("A6", "to")  # GH3 -> C1 is 30 minutes; arrive 15 min early for 14:30
+    assert e["pickup_time"] == "13:45" and e["estimated_arrival"] == "14:15"
+    home = tools.estimate_trip("A6", "from")
+    assert home["pickup_time"] == "15:00" and home["estimated_arrival"] == "15:30"
+
+
+def test_estimate_refuses_pickup_that_arrives_late():
+    result = tools.call_tool("estimate_trip", {"appointment_id": "A6", "leg": "to", "pickup_time": "14:10"})
+    assert "error" in result and "14:00" in result["error"]
+
+
+def test_find_available_drivers_checks_shift_and_bookings():
+    r = tools.find_available_drivers("A6", "to")
+    assert {d["driver_id"] for d in r["available"]} == {"D1", "D3"}
+    reasons = {d["driver_id"]: d["reason"] for d in r["unavailable"]}
+    assert "busy" in reasons["D2"]      # Priya has a 14:00 ride
+    assert "off shift" in reasons["D4"]  # Elena finishes at 13:00
+
+
+def test_book_ride_saves_it():
+    r = tools.book_ride("A6", "to", "D3")
+    assert r["booked"] and r["ride"]["ride_id"] == "R10"
+    assert r["ride"]["pickup_time"] == "13:45" and r["ride"]["eta"] == "14:15"
+    assert tools.get_store().state_file.exists()
+
+
+def test_no_double_booking_same_trip():
+    tools.book_ride("A6", "to", "D3")
+    again = tools.book_ride("A6", "to", "D1")
+    assert "error" in again and "already has ride" in again["error"]
+
+
+def test_no_overbooking_busy_driver():
+    r = tools.book_ride("A6", "to", "D2")
+    assert "error" in r and "busy" in r["error"]
+
+
+def test_wheelchair_patient_needs_wheelchair_van():
+    r = tools.book_ride("A4", "from", "D2")  # Harold uses a wheelchair; Priya drives a car
+    assert "error" in r and "wheelchair" in r["error"]
+    assert tools.book_ride("A4", "from", "D3")["booked"]
+
+
+def test_shared_ride_allowed_until_vehicle_is_full():
+    s = tools.get_store()
+    # A second Maple Grove patient going to the same clinic at the same time as Dorothy (R1, D1)
+    s.appointments["A99"] = {"id": "A99", "patient_id": "P7", "clinic_id": "C1", "date": "2026-12-04",
+                             "start": "08:30", "end": "09:15", "reason": "Routine check-up"}
+    assert tools.book_ride("A99", "to", "D1")["booked"]
+
+
+def test_update_ride_status_moves_forward_only():
+    assert tools.update_ride_status("R4", "home safe")["ride"]["status"] == "home_safe"
+    assert "error" in tools.update_ride_status("R4", "picked_up")
+    assert "error" in tools.update_ride_status("R6", "home_safe")  # R6 goes to the clinic, not home
+
+
+def test_rides_needing_attention():
+    r = tools.rides_needing_attention(now="12:30")
+    found = {(a["appointment_id"], a["type"]) for a in r["alerts"]}
+    assert ("A3", "no_ride_home") in found
+    assert ("A4", "no_ride_home") in found
+    assert ("A6", "no_ride_to_appointment") in found
+    assert ("A2", "not_confirmed_home_safe") in found  # expected home 10:40, still "scheduled"
+    assert not any(a["appointment_id"] == "A1" for a in r["alerts"])  # Dorothy is home safe
+
+
+def test_unknown_tool_and_bad_args():
+    assert "error" in tools.call_tool("fly_helicopter", {})
+    assert "error" in tools.call_tool("book_ride", {"appointment_id": "A6"})
+
+
+# ------------------------------------------------------------------ chat (AI faked)
+
+def test_chat_lists_appointments(client, monkeypatch):
+    fake = FakeAI(tool_call("list_appointments", date="today"), answer("You have 7 appointments today."))
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    r = client.post("/api/chat", json={"message": "What's on today?"}).json()
+    assert r["reply"] == "You have 7 appointments today."
+    assert r["tools_used"][0]["name"] == "list_appointments"
+    tool_msg = fake.calls[1]["messages"][-1]
+    assert tool_msg["role"] == "tool" and tool_msg["results"][0]["result"]["count"] == 7
+
+
+def test_chat_books_a_ride(client, monkeypatch):
+    fake = FakeAI(
+        tool_call("find_available_drivers", appointment_id="A6", leg="to"),
+        tool_call("book_ride", appointment_id="A6", leg="to", driver_id="D3"),
+        answer("Booked George Novak with Marcus Lee, pickup 13:45 (R10)."),
+    )
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    r = client.post("/api/chat", json={"message": "Book George a ride to his appointment"}).json()
+    assert "R10" in r["reply"]
+    assert any(x["id"] == "R10" for x in tools.get_store().rides)
+
+
+def test_chat_rules_forbid_medical_advice(client, monkeypatch):
+    fake = FakeAI(answer("I can't give medical advice. Please ask the doctor or nurse."))
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    r = client.post("/api/chat", json={"message": "Should Dorothy skip her heart pills?"}).json()
+    assert r["tools_used"] == []
+    system = fake.calls[0]["system"]
+    assert "Never give medical advice" in system
+    assert "Never give a false ETA" in system and "Never overbook" in system
+
+
+def test_chat_passes_history(client, monkeypatch):
+    fake = FakeAI(answer("Sure."))
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    history = [{"role": "user", "text": "Hi"}, {"role": "assistant", "text": "Hello!"}]
+    client.post("/api/chat", json={"message": "Thanks", "history": history})
+    roles = [m["role"] for m in fake.calls[0]["messages"]]
+    assert roles == ["user", "assistant", "user"]
+
+
+def test_chat_stops_after_max_tool_rounds(client, monkeypatch):
+    fake = FakeAI(*[tool_call("rides_needing_attention")] * 10)
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    r = client.post("/api/chat", json={"message": "loop forever"}).json()
+    assert "too many steps" in r["reply"]
+    assert len(r["tools_used"]) == agent.MAX_TOOL_ROUNDS
+
+
+def test_chat_missing_key_is_friendly(client, monkeypatch):
+    def no_key():
+        raise agent.MissingKeyError()
+    monkeypatch.setattr(agent, "make_client", no_key)
+    r = client.post("/api/chat", json={"message": "hello"})
+    assert r.status_code == 200
+    assert r.json()["error"] == "missing_key" and ".env" in r.json()["reply"]
+
+
+def test_chat_empty_message_rejected(client):
+    assert client.post("/api/chat", json={"message": "   "}).status_code == 400
+
+
+def test_gemini_client_retries_when_busy(monkeypatch):
+    class Resp:
+        def __init__(self, code, data):
+            self.status_code, self._data = code, data
+
+        def json(self):
+            return self._data
+
+    replies = [Resp(503, {"error": {"message": "busy"}}),
+               Resp(200, {"candidates": [{"content": {"role": "model", "parts": [{"text": "Hello"}]}}]})]
+    monkeypatch.setattr(agent, "RETRY_WAITS", [0, 0])
+    monkeypatch.setattr(agent.httpx, "post", lambda *a, **k: replies.pop(0))
+    out = agent.GeminiClient(api_key="test-key").generate("rules", [{"role": "user", "text": "hi"}], tools.TOOL_SPECS)
+    assert out["text"] == "Hello" and replies == []
+
+
+def test_gemini_client_reads_tool_calls(monkeypatch):
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"candidates": [{"content": {"role": "model", "parts": [
+                {"functionCall": {"name": "list_appointments", "args": {"date": "today"}}}]}}]}
+
+    monkeypatch.setattr(agent.httpx, "post", lambda *a, **k: Resp())
+    out = agent.GeminiClient(api_key="test-key").generate("rules", [{"role": "user", "text": "hi"}], tools.TOOL_SPECS)
+    assert out["tool_calls"] == [{"name": "list_appointments", "args": {"date": "today"}}]
+
+
+# ------------------------------------------------------------------ cancelling (week 4 improvement)
+
+def test_cancel_ride_frees_driver_and_reopens_alert():
+    before = tools.find_available_drivers("A6", "to")
+    assert "D2" not in {d["driver_id"] for d in before["available"]}  # Priya busy with R8 at 14:00
+    r = tools.cancel_ride("R8", "Family is driving Betty home")
+    assert r["cancelled"] and r["ride"]["status"] == "cancelled"
+    assert "no ride home" in r["follow_up"]
+    # Betty's ride home is gone, so she shows up as needing one
+    alerts = tools.rides_needing_attention(now="12:00")["alerts"]
+    assert ("A5", "no_ride_home") in {(a["appointment_id"], a["type"]) for a in alerts}
+    # Priya is free again at 14:00
+    after = tools.find_available_drivers("A6", "to")
+    assert "D2" in {d["driver_id"] for d in after["available"]}
+
+
+def test_cancelled_trip_can_be_rebooked():
+    tools.cancel_ride("R9", "Appointment moved")
+    assert tools.book_ride("A7", "to", "D3")["booked"]
+
+
+def test_cancel_refused_once_patient_is_picked_up():
+    tools.update_ride_status("R7", "picked_up")
+    r = tools.cancel_ride("R7", "changed mind")
+    assert "error" in r and "picked up" in r["error"]
+
+
+def test_cancel_needs_reason_and_only_once():
+    assert "reason" in tools.cancel_ride("R9", "  ")["error"]
+    tools.cancel_ride("R9", "Appointment moved")
+    assert "already cancelled" in tools.cancel_ride("R9", "again")["error"]
+    assert "error" in tools.update_ride_status("R9", "picked_up")
+    assert "error" in tools.cancel_ride("R404", "nope")
+
+
+def test_board_shows_cancelled_ride(client):
+    tools.cancel_ride("R9", "Appointment moved")
+    frank = next(a for a in client.get("/api/board").json()["appointments"] if a["appointment_id"] == "A7")
+    assert frank["ride_to_appointment"] is None
+    assert frank["cancelled_to_appointment"]["ride_id"] == "R9"
+    assert frank["cancelled_to_appointment"]["reason"] == "Appointment moved"
+
+
+def test_chat_cancels_a_ride(client, monkeypatch):
+    fake = FakeAI(
+        tool_call("cancel_ride", ride_id="R9", reason="Appointment rescheduled"),
+        answer("Cancelled Frank Moreno's ride (R9). Marcus Lee is free again."),
+    )
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    r = client.post("/api/chat", json={"message": "Cancel Frank's ride, his appointment was rescheduled"}).json()
+    assert r["tools_used"][0]["name"] == "cancel_ride"
+    assert next(x for x in tools.get_store().rides if x["id"] == "R9")["status"] == "cancelled"
+    assert "Cancelling" in fake.calls[0]["system"]
+
+
+# ------------------------------------------------------------------ plan the day (planning + reflection)
+
+def test_plan_day_proposes_every_missing_ride_without_booking():
+    before = len(tools.get_store().rides)
+    p = tools.plan_day("tomorrow")
+    assert p["proposed_count"] == 12 and p["cannot_plan"] == []
+    assert len(tools.get_store().rides) == before  # planning books nothing
+    by = {(x["appointment_id"], x["leg"]): x for x in p["proposed"]}
+    # wheelchair users only get wheelchair vans
+    assert by[("A9", "to")]["vehicle"] == "wheelchair van"
+    assert by[("A10", "from")]["vehicle"] == "wheelchair van"
+    # Evelyn and Walter go from the same home to the same clinic at the same time: one car
+    assert by[("A8", "to")]["driver_id"] == by[("A11", "to")]["driver_id"]
+    assert "shares" in by[("A11", "to")]["why_this_driver"]
+
+
+def test_plan_never_double_books_a_driver():
+    tools.book_plan("tomorrow", approved=True)
+    assert tools.check_schedule("tomorrow")["passed"]
+
+
+def test_book_plan_needs_approval():
+    r = tools.call_tool("book_plan", {"date": "tomorrow", "approved": False})
+    assert "error" in r and "approved" in r["error"]
+    assert tools.plan_day("tomorrow")["proposed_count"] == 12  # still nothing booked
+
+
+def test_book_plan_then_check_passes_and_board_is_clear(client):
+    b = tools.book_plan("tomorrow", approved=True)
+    assert b["booked_count"] == 12 and b["failed"] == []
+    c = tools.check_schedule("tomorrow")
+    assert c["passed"] and c["rides_checked"] == 12 and len(c["checks_run"]) == 5
+    board = client.get("/api/board?date=tomorrow").json()
+    assert board["is_today"] is False and board["alerts"] == [] and len(board["appointments"]) == 6
+    assert tools.plan_day("tomorrow")["proposed_count"] == 0  # nothing left to plan
+
+
+def test_check_schedule_finds_problems():
+    c = tools.check_schedule("today")
+    assert not c["passed"]
+    found = {(i["appointment_id"], i["problem"]) for i in c["issues"]}
+    assert ("A6", "no ride to the appointment") in found
+    # a ride that breaks the rules is caught: Harold (wheelchair) put in Priya's car by hand
+    s = tools.get_store()
+    s.rides.append({"id": "R50", "appointment_id": "A4", "leg": "from", "driver_id": "D2", "pickup_time": "12:00",
+                    "eta": "12:15", "from_place": "C2", "to_place": "GH2", "status": "scheduled"})
+    assert any("wheelchair" in i["problem"] for i in tools.check_schedule("today")["issues"])
+
+
+def test_plan_skips_pickups_that_already_passed():
+    tools.reset_store(state_dir=tools.get_store().state_dir, now=datetime(2026, 12, 4, 13, 50))
+    p = tools.plan_day("today")
+    late = {(x["appointment_id"], x["leg"]) for x in p["cannot_plan"]}
+    assert ("A6", "to") in late  # George's suggested 13:45 pickup is gone
+
+
+def test_board_rejects_bad_date(client):
+    assert client.get("/api/board?date=someday").status_code == 400
+
+
+def test_chat_plans_then_books_then_checks(client, monkeypatch):
+    fake = FakeAI(
+        tool_call("plan_day", date="tomorrow"),
+        answer("Here is tomorrow's plan: 12 rides. Shall I book them?"),
+    )
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    r = client.post("/api/chat", json={"message": "Plan tomorrow's rides"}).json()
+    assert [t["name"] for t in r["tools_used"]] == ["plan_day"]
+    assert "Planning a whole day" in fake.calls[0]["system"]
+
+    fake2 = FakeAI(
+        tool_call("book_plan", date="tomorrow", approved=True),
+        tool_call("check_schedule", date="tomorrow"),
+        answer("Booked 12 rides. Check passed: no problems found."),
+    )
+    monkeypatch.setattr(agent, "make_client", lambda: fake2)
+    r = client.post("/api/chat", json={"message": "Yes, book them"}).json()
+    assert [t["name"] for t in r["tools_used"]] == ["book_plan", "check_schedule"]
+    assert all(t["ok"] for t in r["tools_used"])
+    assert tools.check_schedule("tomorrow")["passed"]

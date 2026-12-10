@@ -1,0 +1,6 @@
+[
+  {"id": "C1", "name": "Riverside Family Clinic", "address": "300 River Rd, Springfield", "phone": "555-0301", "accessibility": "Ramp at the front entrance; covered drop-off bay by the main doors"},
+  {"id": "C2", "name": "Springfield Heart Center", "address": "1500 Oak Blvd, Suite 200, Springfield", "phone": "555-0302", "accessibility": "Step-free side entrance; elevator to Suite 200; wheelchair-van parking bay"},
+  {"id": "C3", "name": "Lakeside Eye Care", "address": "22 Lakeside Dr, Springfield", "phone": "555-0303", "accessibility": "Ground floor; one small step at the door (portable ramp on request)"},
+  {"id": "C4", "name": "Northgate Physical Therapy", "address": "910 Northgate Way, Springfield", "phone": "555-0304", "accessibility": "Automatic doors; level entry; drop-off right at the door"}
+]

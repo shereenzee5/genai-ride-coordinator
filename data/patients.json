@@ -1,0 +1,10 @@
+[
+  {"id": "P1", "name": "Dorothy Hayes", "group_home_id": "GH1", "mobility": "wheelchair", "accessibility_notes": "Manual wheelchair; needs ramp access and one-person assist to transfer", "family_contact": {"name": "Linda Hayes", "relation": "daughter", "phone": "555-0141"}},
+  {"id": "P2", "name": "Walter Kim", "group_home_id": "GH1", "mobility": "walker", "accessibility_notes": "Walks short distances with a walker; allow extra time to board", "family_contact": {"name": "Daniel Kim", "relation": "son", "phone": "555-0142"}},
+  {"id": "P3", "name": "Ruth Alvarez", "group_home_id": "GH2", "mobility": "none", "accessibility_notes": "Hard of hearing; confirm pickup in person, not by phone", "family_contact": {"name": "Maria Alvarez", "relation": "niece", "phone": "555-0143"}},
+  {"id": "P4", "name": "Harold Jenkins", "group_home_id": "GH2", "mobility": "wheelchair", "accessibility_notes": "Heavy power wheelchair; wheelchair van with a lift only", "family_contact": {"name": "Carol Jenkins", "relation": "wife", "phone": "555-0144"}},
+  {"id": "P5", "name": "Betty Okafor", "group_home_id": "GH3", "mobility": "walker", "accessibility_notes": "Uses a walker; prefers the front seat", "family_contact": {"name": "Grace Okafor", "relation": "daughter", "phone": "555-0145"}},
+  {"id": "P6", "name": "George Novak", "group_home_id": "GH3", "mobility": "none", "accessibility_notes": "Mild memory loss; driver should walk him to the clinic door and hand over to staff", "family_contact": {"name": "Peter Novak", "relation": "son", "phone": "555-0146"}},
+  {"id": "P7", "name": "Evelyn Price", "group_home_id": "GH1", "mobility": "none", "accessibility_notes": "Independent; uses a cane on stairs", "family_contact": {"name": "James Price", "relation": "grandson", "phone": "555-0147"}},
+  {"id": "P8", "name": "Frank Moreno", "group_home_id": "GH2", "mobility": "walker", "accessibility_notes": "Uses a walker; needs help with the seat belt", "family_contact": {"name": "Rosa Moreno", "relation": "daughter", "phone": "555-0148"}}
+]
