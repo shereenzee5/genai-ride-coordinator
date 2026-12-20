@@ -33,5 +33,6 @@
   "changes": [
     "2026-12-04: added ride cancelling (cancel_ride tool, board shows cancelled rides)",
     "2026-12-10: added Plan the day (plan_day, book_plan with approval, check_schedule self-check), Today/Tomorrow board switch, agent steps shown in chat"
-  ]
+  ],
+  "visibility": "public"
 }
