@@ -523,3 +523,109 @@ def test_move_affected_rides_needs_approval_then_moves_them():
     issues = tools.check_schedule("tomorrow")["issues"]
     assert len(issues) == len(r["could_not_move"])
     assert not any("no ride" in i["problem"] for i in issues)  # nobody was left without a booking
+
+
+# ------------------------------------------------------------------ v3: places, drivers, edits, appointment and ride changes
+
+def test_new_home_and_clinic_get_assumed_travel_until_set():
+    h = tools.add_group_home("Oak Meadow Home", "9 Oak Lane, Springfield", "555-0109")
+    assert h["added"] and h["group_home"]["id"] == "GH4"
+    c = tools.add_clinic("Hillside Dental", "77 Hill St, Springfield")
+    assert c["added"] and c["clinic"]["id"] == "C5"
+    tools.add_patient("John Carter", "Oak Meadow", "none")
+    tools.add_appointment("John Carter", "Hillside", "tomorrow", "10:00", "10:30", "Dental check")
+    e = tools.estimate_trip("A14", "to")
+    assert "ASSUMED" in e["note"] and e["travel_minutes"] == 20
+    assert "Oak Meadow Home → Hillside Dental" in tools.list_places()["travel_times_assumed"]
+    tools.set_travel_time("Oak Meadow", "Hillside", 12)
+    e = tools.estimate_trip("A14", "to")
+    assert e["travel_minutes"] == 12 and "ASSUMED" not in e["note"]
+    assert "error" in tools.call_tool("add_group_home", {"name": "Sunrise Cottage", "address": "1 Somewhere Rd"})
+    assert "error" in tools.call_tool("set_travel_time", {"group_home": "GH1", "clinic": "C1", "minutes": 0})
+
+
+def test_add_driver_and_they_can_take_rides():
+    d = tools.add_driver("Tom Reyes", "van", "06:00", "14:00", phone="555-0205")
+    assert d["added"] and d["driver"]["vehicle"] == "wheelchair van" and d["driver"]["wheelchair_spots"] == 1
+    names = {x["name"] for x in tools.find_available_drivers("A9", "to", )["available"]}
+    assert "Tom Reyes" in names  # Dorothy uses a wheelchair: Tom's van fits
+    assert "error" in tools.call_tool("add_driver", {"name": "Sam Ortiz", "vehicle": "car",
+                                                    "shift_start": "08:00", "shift_end": "12:00"})
+    assert "error" in tools.call_tool("add_driver", {"name": "X Y", "vehicle": "bike",
+                                                    "shift_start": "08:00", "shift_end": "12:00"})
+
+
+def test_update_patient_keeps_changes_and_warns_about_booked_rides():
+    r = tools.update_patient("Walter", mobility="wheelchair", family_contact_phone="555-0999")
+    assert r["updated"] and r["patient"]["mobility"] == "wheelchair"
+    assert r["patient"]["family_contact"]["phone"] == "555-0999"
+    assert r["warning"] and "R4" in r["warning"]  # his ride home is in a regular car
+    state = tools.get_store().state_dir
+    tools.reset_store(state_dir=state, now=DAY)  # survives a restart
+    assert tools.get_patient("Walter")["mobility"] == "wheelchair"
+    assert "error" in tools.call_tool("update_patient", {"patient": "Walter"})
+
+
+def test_cancel_appointment_frees_drivers_and_leaves_board_and_plans():
+    tools.book_plan("tomorrow", approved=True)
+    r = tools.cancel_appointment("A13", "patient unwell")
+    assert r["cancelled"] and len(r["rides_cancelled"]) == 2
+    assert tools.check_schedule("tomorrow")["passed"]  # no alerts for a cancelled appointment
+    assert all(a["appointment_id"] != "A13" for a in tools.list_appointments("tomorrow")["appointments"])
+    assert "error" in tools.book_ride("A13", "to", "D2")
+    card = next(a for a in tools.board("tomorrow")["appointments"] if a["appointment_id"] == "A13")
+    assert card["appointment_cancelled"]["reason"] == "patient unwell"
+    assert "error" in tools.cancel_appointment("A1", "x")  # Dorothy is already at the clinic
+
+
+def test_reschedule_appointment():
+    tools.book_ride("A6", "to", "D3")
+    r = tools.reschedule_appointment("A6", start="15:30", reason="clinic running late")
+    new = r["new_appointment"]
+    assert r["rescheduled"] and new["start"] == "15:30" and new["end"] == "16:00"  # same 30-minute length
+    assert r["old_rides_cancelled"] == ["R10"]
+    assert new["ride_to_appointment"] is None
+    free = tools.find_available_drivers(new["appointment_id"], "to")["available"]
+    assert tools.book_ride(new["appointment_id"], "to", free[0]["driver_id"])["booked"]
+    # a move that clashes with another appointment changes nothing
+    bad = tools.reschedule_appointment("A12", start="09:00", date="tomorrow")  # fine: Ruth is free at 9
+    assert bad.get("rescheduled")
+    clash = tools.reschedule_appointment("A4", date="tomorrow", start="13:30")  # Harold already has A10 then
+    assert "error" in clash
+    assert any(a["appointment_id"] == "A4" for a in tools.list_appointments()["appointments"])
+
+
+def test_change_ride_driver_and_time_in_one_step():
+    r = tools.change_ride("R4", driver="Sam Ortiz")
+    assert r["changed"] and r["ride"]["driver"] == "Sam Ortiz" and r["ride"]["pickup_time"] == "10:30"
+    r2 = tools.change_ride(r["ride"]["ride_id"], pickup_time="10:45")
+    assert r2["ride"]["pickup_time"] == "10:45"
+    bad = tools.change_ride(r2["ride"]["ride_id"], driver="Priya")  # busy at 10:45? either way: nothing lost
+    live = [x for x in tools.get_store().rides if x["appointment_id"] == "A2" and x["leg"] == "from"
+            and x["status"] != "cancelled"]
+    assert len(live) == 1  # always exactly one ride home
+    assert "error" in tools.change_ride("R1", driver="Priya")  # already at the clinic
+    assert bad.get("changed") or "error" in bad
+
+
+def test_look_ups():
+    drivers = {d["name"]: d for d in tools.list_drivers("today")["drivers"]}
+    assert drivers["Sam Ortiz"]["shift"] == "07:00-15:00" and drivers["Sam Ortiz"]["rides"]
+    tools.update_driver_schedule("Marcus", "tomorrow", day_off=True)
+    assert {d["name"]: d for d in tools.list_drivers("tomorrow")["drivers"]}["Marcus Lee"]["working"] is False
+    sunrise = {p["name"] for p in tools.list_patients("Sunrise")["patients"]}
+    assert sunrise == {"Ruth Alvarez", "Harold Jenkins", "Frank Moreno"}
+    places = tools.list_places()
+    assert len(places["group_homes"]) == 3 and len(places["clinics"]) == 4 and places["travel_times_assumed"] == []
+
+
+def test_reset_clears_everything_added():
+    tools.add_group_home("Oak Meadow Home", "9 Oak Lane, Springfield")
+    tools.add_driver("Tom Reyes", "car", "08:00", "16:00")
+    tools.update_patient("Ruth", mobility="walker")
+    tools.cancel_appointment("A13", "test")
+    tools.get_store().reset()
+    assert len(tools.list_places()["group_homes"]) == 3
+    assert len(tools.list_drivers()["drivers"]) == 4
+    assert tools.get_patient("Ruth")["mobility"] == "none"
+    assert any(a["appointment_id"] == "A13" for a in tools.list_appointments("tomorrow")["appointments"])

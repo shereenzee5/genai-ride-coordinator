@@ -87,6 +87,10 @@
   .s-none { background: var(--bad-soft); color: var(--bad); }
   .confirmed { margin-top: 4px; font-size: 11.5px; color: var(--ok); }
   .appt-ok { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); margin-left: 6px; vertical-align: 1px; }
+  .appt.off { opacity: .6; background: #f7f9fb; }
+  .appt.off strong { text-decoration: line-through; }
+  .off-note { font-size: 12.5px; color: var(--muted); font-style: italic; }
+  .assumed { font-size: 11.5px; color: var(--warn); margin-left: 4px; }
   .driver-notes { margin-bottom: 12px; padding: 8px 11px; border-radius: 9px; background: var(--info-soft); color: var(--info); font-size: 13px; }
   .cancelled { margin-top: 5px; font-size: 11.5px; color: var(--muted); text-decoration: none; font-style: italic; }
   .empty { color: var(--muted); text-align: center; padding: 30px 0; }
@@ -124,6 +128,7 @@
       <button class="chip">Check today's schedule for problems</button>
       <button class="chip">Add a new patient</button>
       <button class="chip">Marcus Lee is off tomorrow</button>
+      <button class="chip">What can you do?</button>
     </div>
     <form id="form">
       <input id="input" autocomplete="off" placeholder="e.g. Book a ride home for Ruth Alvarez" aria-label="Message">
@@ -155,7 +160,12 @@ const STEP = {
   plan_day: ["Plan", "plan"], book_plan: ["Book plan", "act"], check_schedule: ["Self-check", "check"],
   add_patient: ["Add patient", "act"], add_appointment: ["Add appointment", "act"],
   update_driver_schedule: ["Change driver hours", "act"], confirm_ride: ["Confirm ride", "act"],
-  confirm_appointment: ["Confirm appointment", "act"],
+  confirm_appointment: ["Confirm appointment", "act"], move_affected_rides: ["Move rides", "act"],
+  add_group_home: ["Add group home", "act"], add_clinic: ["Add clinic", "act"], set_travel_time: ["Set travel time", "act"],
+  add_driver: ["Add driver", "act"], update_patient: ["Update patient", "act"],
+  cancel_appointment: ["Cancel appointment", "act"], reschedule_appointment: ["Reschedule appointment", "act"],
+  change_ride: ["Change ride", "act"], list_drivers: ["Look up drivers", ""], list_patients: ["Look up patients", ""],
+  list_places: ["Look up places", ""],
   book_ride: ["Book ride", "act"], cancel_ride: ["Cancel ride", "act"], update_ride_status: ["Update status", "act"],
   find_available_drivers: ["Find drivers", ""], estimate_trip: ["Estimate trip", ""], list_appointments: ["Look up appointments", ""],
   get_patient: ["Look up patient", ""], rides_needing_attention: ["Check alerts", ""],
@@ -252,13 +262,18 @@ async function loadBoard() {
         ? '<div class="all-clear">✓ All patients have rides and everyone due home is confirmed safe.</div>'
         : '<div class="all-clear">✓ Every appointment has a ride there and a ride home.</div>';
     }
-    html += data.appointments.map((a) => `
+    html += data.appointments.map((a) => a.appointment_cancelled ? `
+      <div class="appt off">
+        <div class="appt-top"><strong>${esc(a.patient)}</strong><span class="time">${esc(a.start)}–${esc(a.end)}</span></div>
+        <div class="meta">${esc(a.clinic)} · ${esc(a.appointment_id)}</div>
+        <div class="off-note">Appointment cancelled: ${esc(a.appointment_cancelled.reason)}</div>
+      </div>` : `
       <div class="appt">
         <div class="appt-top">
           <strong>${esc(a.patient)}${NEED[a.mobility] ? `<span class="need">${NEED[a.mobility]}</span>` : ""}</strong>
           <span class="time">${a.appointment_confirmed ? `<span class="appt-ok" title="Confirmed by ${esc(a.appointment_confirmed.by)}">Appt confirmed</span> ` : ""}${esc(a.start)}–${esc(a.end)}</span>
         </div>
-        <div class="meta">${esc(a.group_home)} → ${esc(a.clinic)} · ${esc(a.reason)} · ${esc(a.appointment_id)}</div>
+        <div class="meta">${esc(a.group_home)} → ${esc(a.clinic)} · ${esc(a.reason)} · ${esc(a.appointment_id)}${a.travel_time_assumed ? '<span class="assumed">· travel time assumed</span>' : ""}</div>
         <div class="legs">${legHtml("To appointment", a.ride_to_appointment, a.cancelled_to_appointment)}${legHtml("Home", a.ride_home, a.cancelled_home)}</div>
       </div>`).join("") || `<div class="empty">No appointments ${data.is_today ? "today" : "that day"}.</div>`;
     $("board").innerHTML = html;

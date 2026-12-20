@@ -1,4 +1,6 @@
-> **Change 2026-12-19:** Staff can now **add patients and appointments**, **change a driver's hours or give them a day off** (RideCare lists the rides that no longer fit and, once you say yes, moves them to other drivers in one step), and **record confirmations**: a ride confirmed with the patient or family, and an appointment confirmed by the clinic. These are saved in `state/custom.json`; **Reset demo** clears them.
+> **Change 2026-12-19 (v3):** RideCare now understands casual requests and does multi-step jobs in one go. New: **add group homes, clinics and drivers**, **set real travel times** (new places start with an assumed 20 minutes, always labelled), **edit a patient's details**, **cancel or reschedule appointments** (their rides are cancelled too), **change a ride's driver or pickup time** in one step, and look-ups: **who's working**, **who lives where**, **clinic addresses**. 28 tools in all.
+>
+> **Change 2026-12-19 (v2):** Staff can now **add patients and appointments**, **change a driver's hours or give them a day off** (RideCare lists the rides that no longer fit and, once you say yes, moves them to other drivers in one step), and **record confirmations**: a ride confirmed with the patient or family, and an appointment confirmed by the clinic. These are saved in `state/custom.json`; **Reset demo** clears them.
 >
 > **Change 2026-12-10:** Added **Plan the day**. Ask "Plan tomorrow's rides": the agent proposes a driver and times for every missing ride (with a reason for each choice), waits for your approval, books them, then runs a self-check on the finished schedule. The board has a Today / Tomorrow switch, and every reply shows the agent's steps.
 >
@@ -27,6 +29,13 @@ All patients, drivers, clinics and phone numbers in `data/` are **fictional**.
 ## Try asking
 - "Plan tomorrow's rides" (then "Yes, book them")
 - "Check today's schedule for problems"
+- "What can you do?"
+- "We have a new home, Oak Meadow, 9 Oak Lane. New resident John Carter lives there, walks fine. He has a dental check at Hillside Dental (77 Hill St) tomorrow 10am for half an hour, sort his rides"
+- "It's about 12 mins from Oak Meadow to Hillside"
+- "Who's working tomorrow?"
+- "Move Ruth's appointment tomorrow to 2pm, the heart place called"
+- "Walter uses a wheelchair now"
+- "Give George's ride home to Priya"
 - "Add a new patient: Nora Bell, she lives at Willow Creek House and uses a walker"
 - "Add an appointment for Nora tomorrow at Riverside Family Clinic, 11:30 to 12:15, and book her rides"
 - "Sam Ortiz is off tomorrow" (then "Yes, move them")
@@ -70,7 +79,7 @@ Then open http://localhost:8000. Next time, you only need the last two commands
 |---|---|
 | `app.py` | Web server: page, `/api/health`, `/api/chat`, `/api/board` |
 | `agent.py` | The AI loop: sends the chat to Gemini and runs the tools it asks for (max 10 rounds) |
-| `tools.py` | The 17 actions the AI can take (booking, planning, self-check, patients, driver hours, confirmations), with all the booking safety checks |
+| `tools.py` | The 28 actions the AI can take (booking, planning, self-check, patients, places, drivers, appointments, confirmations), with all the booking safety checks |
 | `instructions.md` | The assistant's rules, tone and limits |
 | `data/` | Fictional sample patients, group homes, clinics, drivers, travel times, appointments, rides |
 | `static/index.html` | The chat and the Today's Rides board |

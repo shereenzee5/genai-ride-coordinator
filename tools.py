@@ -53,6 +53,13 @@ def _fmt(minutes: int) -> str:
 
 # ---------------------------------------------------------------- data store
 
+# What staff can add or change, saved in state/custom.json (cleared by Reset demo).
+CUSTOM_EMPTY = {
+    "group_homes": [], "clinics": [], "drivers": [], "travel_times": [],
+    "patients": [], "patient_edits": {}, "appointments": [], "cancelled_appointments": {},
+    "driver_changes": {}, "appointment_confirmations": {},
+}
+
 class Store:
     """Loads the sample data and keeps today's rides.
 
@@ -67,19 +74,33 @@ class Store:
         self.today = (now or datetime.now()).date()
         self.lock = threading.RLock()
 
-        self.homes = self._index("group_homes")
-        self.clinics = self._index("clinics")
-        self.drivers = self._index("drivers")
-        self.travel = {(t["home_id"], t["clinic_id"]): t["minutes"] for t in self._load("travel_times")}
         self.custom = self._load_custom()
-        self._load_people_and_appointments()
+        self._load_all()
         self.rides = self._load_rides()
 
-    def _load_people_and_appointments(self):
-        """Sample patients and appointments, plus any that staff added (state/custom.json)."""
+    def _load_all(self):
+        """The sample data, plus everything staff added or changed (state/custom.json)."""
+        c = self.custom
+        self.homes = self._index("group_homes")
+        self.homes.update({h["id"]: h for h in c["group_homes"]})
+        self.clinics = self._index("clinics")
+        self.clinics.update({x["id"]: x for x in c["clinics"]})
+        self.drivers = self._index("drivers")
+        self.drivers.update({d["id"]: d for d in c["drivers"]})
+        self.travel = {(t["home_id"], t["clinic_id"]): t["minutes"] for t in self._load("travel_times")}
+        self.assumed_travel = set()
+        for t in c["travel_times"]:
+            self.travel[(t["home_id"], t["clinic_id"])] = t["minutes"]
+            if t.get("assumed"):
+                self.assumed_travel.add((t["home_id"], t["clinic_id"]))
+            else:
+                self.assumed_travel.discard((t["home_id"], t["clinic_id"]))
         self.patients = self._index("patients")
-        for p in self.custom["patients"]:
+        for p in c["patients"]:
             self.patients[p["id"]] = p
+        for pid, edits in c["patient_edits"].items():
+            if pid in self.patients:
+                self.patients[pid] = {**self.patients[pid], **edits}
         self.appointments = {}
         for a in self._load("appointments"):
             a = dict(a)
@@ -116,12 +137,7 @@ class Store:
             saved = json.loads(self.custom_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
-        return {
-            "patients": list(saved.get("patients", [])),
-            "appointments": list(saved.get("appointments", [])),
-            "driver_changes": dict(saved.get("driver_changes", {})),
-            "appointment_confirmations": dict(saved.get("appointment_confirmations", {})),
-        }
+        return {k: type(v)(saved.get(k, v)) for k, v in CUSTOM_EMPTY.items()}
 
     def _load_rides(self):
         sample = [dict(r) for r in self._load("rides")]
@@ -150,8 +166,8 @@ class Store:
     def reset(self):
         """Back to the sample data: added patients, schedule changes and confirmations go too."""
         with self.lock:
-            self.custom = {"patients": [], "appointments": [], "driver_changes": {}, "appointment_confirmations": {}}
-            self._load_people_and_appointments()
+            self.custom = {k: type(v)() for k, v in CUSTOM_EMPTY.items()}
+            self._load_all()
             self.rides = [dict(r) for r in self._load("rides")]
             self.save()
 
@@ -249,6 +265,11 @@ def _route(a, leg):
     if minutes is None:
         raise ValueError("There is no travel time on record for this trip, so I can't give an ETA.")
     return (home, clinic, minutes) if leg == "to" else (clinic, home, minutes)
+
+
+def _travel_assumed(a) -> bool:
+    s = get_store()
+    return (s.patients[a["patient_id"]]["group_home_id"], a["clinic_id"]) in s.assumed_travel
 
 
 def _plan(a, leg, pickup_time=None) -> dict:
@@ -366,6 +387,8 @@ def _appt_view(a):
         "ride_to_appointment": _ride_view(_current_ride(a["id"], "to")),
         "ride_home": _ride_view(_current_ride(a["id"], "from")),
         "appointment_confirmed": s.custom["appointment_confirmations"].get(f"{a['id']}|{a['date']}"),
+        "appointment_cancelled": _appt_cancelled(a),
+        "travel_time_assumed": _travel_assumed(a),
         "cancelled_to_appointment": _last_cancelled(a["id"], "to"),
         "cancelled_home": _last_cancelled(a["id"], "from"),
     }
@@ -379,8 +402,14 @@ def _last_cancelled(appointment_id: str, leg: str):
     return None
 
 
-def _sorted_appts():
-    return sorted(get_store().appointments.values(), key=lambda a: (a["date"], a["start"]))
+def _appt_cancelled(a):
+    """Why an appointment was cancelled, or None if it is still on."""
+    return get_store().custom["cancelled_appointments"].get(f"{a['id']}|{a['date']}")
+
+
+def _sorted_appts(include_cancelled: bool = False):
+    appts = sorted(get_store().appointments.values(), key=lambda a: (a["date"], a["start"]))
+    return appts if include_cancelled else [a for a in appts if not _appt_cancelled(a)]
 
 
 # ---------------------------------------------------------------- tools
@@ -438,7 +467,10 @@ def estimate_trip(appointment_id: str, leg: str, pickup_time: str | None = None)
         "estimated_arrival": _fmt(plan["eta"]),
         "appointment_start": a["start"],
         "appointment_end": a["end"],
-        "note": "Estimate from the standard travel time on record. It is not live tracking; traffic can change it.",
+        "note": ("Estimate from the standard travel time on record. It is not live tracking; traffic can change it."
+                 if not _travel_assumed(a) else
+                 "This uses an ASSUMED 20-minute travel time because no real one is on record for this trip yet. "
+                 "Say so, and suggest setting the real time with set_travel_time."),
     }
 
 
@@ -476,6 +508,8 @@ def book_ride(appointment_id: str, leg: str, driver_id: str, pickup_time: str | 
         if existing:
             return {"error": f"Appointment {a['id']} already has ride {existing['id']} for this leg "
                              f"({existing['pickup_time']} with {_ride_view(existing)['driver']}). Not booking a second one."}
+        if _appt_cancelled(a):
+            return {"error": f"Appointment {a['id']} was cancelled, so it doesn't need a ride."}
         d = s.drivers.get(str(driver_id).strip().upper())
         if not d:
             return {"error": f"No driver with id '{driver_id}'."}
@@ -657,6 +691,8 @@ def add_appointment(patient: str, clinic: str, date: str, start: str, end: str, 
         if (p["group_home_id"], c["id"]) not in s.travel:
             return {"error": f"There is no travel time on record from {p['name']}'s home to {c['name']}, so rides can't be planned."}
         for a in s.appointments.values():
+            if _appt_cancelled(a):
+                continue
             if a["patient_id"] == p["id"] and a["date"] == day and st < _to_min(a["end"]) and _to_min(a["start"]) < en:
                 return {"error": f"{p['name']} already has an appointment {a['start']}-{a['end']} that day ({a['id']})."}
         appt = {"id": _next_id("A", s.appointments), "patient_id": p["id"], "clinic_id": c["id"], "date": day,
@@ -794,6 +830,288 @@ def driver_schedule_notes(day: str) -> list:
             out.append(f"{d['name']}: day off" if ch.get("day_off")
                        else f"{d['name']}: working {ch['shift_start']}-{ch['shift_end']} (usually {d['shift_start']}-{d['shift_end']})")
     return out
+
+
+# ---------------------------------------------------------------- places, people and changes
+
+ASSUMED_TRAVEL_MIN = 20  # used for a new place until staff set the real travel time
+VEHICLES = {"car": "car", "sedan": "car", "regular car": "car", "van": "wheelchair van",
+            "wheelchair van": "wheelchair van", "accessible van": "wheelchair van"}
+
+
+def _clean(value, limit=120) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _new_place_travel(home_ids, clinic_ids):
+    """Give every new home-clinic pair an assumed travel time, flagged so nobody mistakes it for a real one."""
+    s = get_store()
+    for h in home_ids:
+        for c in clinic_ids:
+            if (h, c) not in s.travel:
+                s.custom["travel_times"].append({"home_id": h, "clinic_id": c, "minutes": ASSUMED_TRAVEL_MIN, "assumed": True})
+                s.travel[(h, c)] = ASSUMED_TRAVEL_MIN
+                s.assumed_travel.add((h, c))
+
+
+def add_group_home(name: str, address: str, phone: str = "") -> dict:
+    s = get_store()
+    with s.lock:
+        name = _clean(name, 80)
+        if len(name) < 3:
+            return {"error": "Please give the group home's name."}
+        if any(h["name"].lower() == name.lower() for h in s.homes.values()):
+            return {"error": f"{name} is already on the list."}
+        if len(_clean(address)) < 5:
+            return {"error": "Please give the group home's address."}
+        home = {"id": _next_id("GH", s.homes), "name": name, "address": _clean(address), "phone": _clean(phone, 30)}
+        s.custom["group_homes"].append(home)
+        s.homes[home["id"]] = home
+        _new_place_travel([home["id"]], list(s.clinics))
+        s.save()
+    return {"added": True, "group_home": home,
+            "travel_times": f"Set to an assumed {ASSUMED_TRAVEL_MIN} minutes to every clinic until real times are given.",
+            "next_step": "Say the travel times are assumed and offer to set real ones with set_travel_time."}
+
+
+def add_clinic(name: str, address: str, phone: str = "", accessibility: str = "") -> dict:
+    s = get_store()
+    with s.lock:
+        name = _clean(name, 80)
+        if len(name) < 3:
+            return {"error": "Please give the clinic's name."}
+        if any(c["name"].lower() == name.lower() for c in s.clinics.values()):
+            return {"error": f"{name} is already on the list."}
+        if len(_clean(address)) < 5:
+            return {"error": "Please give the clinic's address."}
+        clinic = {"id": _next_id("C", s.clinics), "name": name, "address": _clean(address), "phone": _clean(phone, 30),
+                  "accessibility": _clean(accessibility, 200) or "Not recorded"}
+        s.custom["clinics"].append(clinic)
+        s.clinics[clinic["id"]] = clinic
+        _new_place_travel(list(s.homes), [clinic["id"]])
+        s.save()
+    return {"added": True, "clinic": clinic,
+            "travel_times": f"Set to an assumed {ASSUMED_TRAVEL_MIN} minutes from every group home until real times are given.",
+            "next_step": "Say the travel times are assumed and offer to set real ones with set_travel_time."}
+
+
+def set_travel_time(group_home: str, clinic: str, minutes: int) -> dict:
+    s = get_store()
+    with s.lock:
+        h = _find(s.homes, group_home, "group home")
+        c = _find(s.clinics, clinic, "clinic")
+        try:
+            minutes = int(minutes)
+        except (TypeError, ValueError):
+            return {"error": "Minutes must be a whole number, for example 25."}
+        if not 1 <= minutes <= 180:
+            return {"error": "Travel time must be between 1 and 180 minutes."}
+        s.custom["travel_times"] = [t for t in s.custom["travel_times"]
+                                    if (t["home_id"], t["clinic_id"]) != (h["id"], c["id"])]
+        s.custom["travel_times"].append({"home_id": h["id"], "clinic_id": c["id"], "minutes": minutes})
+        s.travel[(h["id"], c["id"])] = minutes
+        s.assumed_travel.discard((h["id"], c["id"]))
+        s.save()
+    return {"updated": True, "from": h["name"], "to": c["name"], "minutes": minutes,
+            "note": "Rides already booked keep their times. New bookings use this travel time."}
+
+
+def add_driver(name: str, vehicle: str, shift_start: str, shift_end: str, seats: int = 3,
+               wheelchair_spots: int = 0, phone: str = "") -> dict:
+    s = get_store()
+    with s.lock:
+        name = _clean(name, 80)
+        if len(name) < 2:
+            return {"error": "Please give the driver's full name."}
+        if any(d["name"].lower() == name.lower() for d in s.drivers.values()):
+            return {"error": f"There is already a driver called {name}."}
+        kind = VEHICLES.get(_clean(vehicle).lower())
+        if not kind:
+            return {"error": "Vehicle must be a car or a wheelchair van."}
+        try:
+            seats, spots = int(seats), int(wheelchair_spots)
+        except (TypeError, ValueError):
+            return {"error": "Seats and wheelchair spots must be whole numbers."}
+        if kind == "wheelchair van" and spots < 1:
+            spots = 1
+        if kind == "car":
+            spots = 0
+        if not 1 <= seats <= 12 or not 0 <= spots <= 4:
+            return {"error": "Seats must be 1 to 12 and wheelchair spots 0 to 4."}
+        st, en = _to_min(shift_start), _to_min(shift_end)
+        if en <= st:
+            return {"error": "The shift has to end after it starts."}
+        d = {"id": _next_id("D", s.drivers), "name": name, "vehicle": kind, "seats": seats, "wheelchair_spots": spots,
+             "shift_start": _fmt(st), "shift_end": _fmt(en), "phone": _clean(phone, 30)}
+        s.custom["drivers"].append(d)
+        s.drivers[d["id"]] = d
+        s.save()
+    return {"added": True, "driver": d}
+
+
+def update_patient(patient: str, name: str | None = None, group_home: str | None = None, mobility: str | None = None,
+                   accessibility_notes: str | None = None, family_contact_name: str | None = None,
+                   family_contact_relation: str | None = None, family_contact_phone: str | None = None) -> dict:
+    s = get_store()
+    with s.lock:
+        p = _one_patient(patient)
+        edits, changed = {}, []
+        if name:
+            new = _clean(name, 80)
+            if any(x["name"].lower() == new.lower() and x["id"] != p["id"] for x in s.patients.values()):
+                return {"error": f"Another patient is already called {new}."}
+            edits["name"] = new; changed.append("name")
+        if group_home:
+            edits["group_home_id"] = _find(s.homes, group_home, "group home")["id"]; changed.append("group home")
+        if mobility:
+            mob = MOBILITY.get(_clean(mobility).lower())
+            if not mob:
+                return {"error": "Mobility must be none, walker or wheelchair."}
+            edits["mobility"] = mob; changed.append("mobility")
+        if accessibility_notes is not None and _clean(accessibility_notes):
+            edits["accessibility_notes"] = _clean(accessibility_notes, 300); changed.append("accessibility notes")
+        contact = dict(p.get("family_contact") or {})
+        for key, val in (("name", family_contact_name), ("relation", family_contact_relation), ("phone", family_contact_phone)):
+            if val is not None and _clean(val):
+                contact[key] = _clean(val, 80); changed.append(f"family contact {key}")
+        if contact != (p.get("family_contact") or {}):
+            edits["family_contact"] = contact
+        if not edits:
+            return {"error": "Nothing to change. Say what should be updated."}
+        if p["id"] in {x["id"] for x in s.custom["patients"]}:
+            for x in s.custom["patients"]:
+                if x["id"] == p["id"]:
+                    x.update(edits)
+        else:
+            s.custom["patient_edits"].setdefault(p["id"], {}).update(edits)
+        s.patients[p["id"]] = {**p, **edits}
+        s.save()
+        warning = None
+        if "mobility" in edits or "group_home_id" in edits:
+            booked = [r["id"] for r in s.rides if r["status"] == "scheduled"
+                      and s.appointments.get(r["appointment_id"], {}).get("patient_id") == p["id"]]
+            if booked:
+                warning = (f"Rides already booked ({', '.join(booked)}) were arranged for the old details. "
+                           "Run check_schedule for their dates, and change any that no longer fit.")
+    return {"updated": True, "changed": changed, "patient": get_patient(p["id"]), "warning": warning}
+
+
+def cancel_appointment(appointment_id: str, reason: str) -> dict:
+    s = get_store()
+    with s.lock:
+        a = _appt(appointment_id)
+        if _appt_cancelled(a):
+            return {"error": f"Appointment {a['id']} is already cancelled."}
+        reason = _clean(reason, 200)
+        if not reason:
+            return {"error": "Please give a reason (for example: rescheduled by the clinic, patient unwell)."}
+        started = [r for r in s.rides if r["appointment_id"] == a["id"] and r["status"] in ("picked_up", "dropped_off")]
+        if started:
+            return {"error": f"The patient is already on the way or at the clinic (ride {started[0]['id']}). "
+                             "Don't cancel the appointment now; call the clinic and the driver directly."}
+        freed = []
+        for r in list(s.rides):
+            if r["appointment_id"] == a["id"] and r["status"] == "scheduled":
+                cancel_ride(r["id"], f"appointment cancelled: {reason}")
+                freed.append(r["id"])
+        s.custom["cancelled_appointments"][f"{a['id']}|{a['date']}"] = {"reason": reason, "at": _stamp()}
+        s.save()
+    return {"cancelled": True, "appointment_id": a["id"], "patient": _patient_of(a)["name"], "reason": reason,
+            "rides_cancelled": freed, "note": "Those drivers are free again."}
+
+
+def reschedule_appointment(appointment_id: str, date: str | None = None, start: str | None = None,
+                           end: str | None = None, clinic: str | None = None, reason: str = "rescheduled") -> dict:
+    s = get_store()
+    with s.lock:
+        a = _appt(appointment_id)
+        if _appt_cancelled(a):
+            return {"error": f"Appointment {a['id']} was cancelled. Add a new one instead."}
+        if not any([date, start, end, clinic]):
+            return {"error": "Say the new date, time or clinic."}
+        length = _to_min(a["end"]) - _to_min(a["start"])
+        new_start = start or a["start"]
+        new_end = end or (_fmt(_to_min(new_start) + length) if start else a["end"])
+        had_rides = [r["id"] for r in s.rides if r["appointment_id"] == a["id"] and r["status"] == "scheduled"]
+        new_clinic = clinic or a["clinic_id"]
+        # Make the new appointment first; only cancel the old one if that worked.
+        old_key = f"{a['id']}|{a['date']}"
+        s.custom["cancelled_appointments"][old_key] = {"reason": "moving", "at": _stamp()}  # so it doesn't clash with itself
+        made = add_appointment(a["patient_id"], new_clinic, date or a["date"], new_start, new_end, a["reason"])
+        if "error" in made:
+            del s.custom["cancelled_appointments"][old_key]
+            return made
+        del s.custom["cancelled_appointments"][old_key]
+        cancel_appointment(a["id"], f"rescheduled to {made['appointment']['date']} {made['appointment']['start']} "
+                                    f"({made['appointment']['appointment_id']}): {_clean(reason, 120)}")
+    return {"rescheduled": True, "old_appointment_id": a["id"], "new_appointment": made["appointment"],
+            "old_rides_cancelled": had_rides,
+            "next_step": "The new appointment has no rides yet. Offer to book rides there and home"
+                         + (" (the old ones were cancelled)." if had_rides else ".")}
+
+
+def change_ride(ride_id: str, driver: str | None = None, pickup_time: str | None = None,
+                reason: str = "changed by staff") -> dict:
+    """Give a booked ride to another driver and/or a new pickup time, in one step. Keeps the old one if the new one won't work."""
+    s = get_store()
+    with s.lock:
+        r = next((x for x in s.rides if x["id"] == str(ride_id).strip().upper()), None)
+        if not r:
+            return {"error": f"No ride with id '{ride_id}'."}
+        if r["status"] != "scheduled":
+            return {"error": f"Ride {r['id']} has already started or was cancelled, so it can't be changed."}
+        if not driver and not pickup_time:
+            return {"error": "Say the new driver, the new pickup time, or both."}
+        a = s.appointments[r["appointment_id"]]
+        d = _find(s.drivers, driver, "driver") if driver else s.drivers[r["driver_id"]]
+        plan = _plan(a, r["leg"], pickup_time or r["pickup_time"])
+        if a["date"] == s.today.isoformat() and plan["pickup"] < s.now_min():
+            return {"error": f"A {_fmt(plan['pickup'])} pickup has already passed."}
+        problem = _driver_problem(d, a, plan, [x for x in s.rides if x is not r])
+        if problem:
+            return {"error": f"{d['name']} can't take it: {problem}. The ride was not changed."}
+        cancel_ride(r["id"], _clean(reason, 120) or "changed by staff")
+        b = book_ride(a["id"], r["leg"], d["id"], _fmt(plan["pickup"]))
+        if not b.get("booked"):  # shouldn't happen, but never leave the patient without a ride
+            r["status"] = "scheduled"; r.pop("cancel_reason", None); r.pop("cancelled_at", None); s.save()
+            return {"error": f"Couldn't change it ({b.get('error')}). The original ride {r['id']} is still booked."}
+    return {"changed": True, "old_ride_id": r["id"], "ride": b["ride"]}
+
+
+def list_drivers(date: str = "today") -> dict:
+    s = get_store()
+    day = _day(date)
+    out = []
+    for d in s.drivers.values():
+        shift = _shift(d, day)
+        rides = sorted((_ride_view(r) for r in s.rides if r["driver_id"] == d["id"]
+                        and r["status"] != "cancelled" and _ride_date(r) == day), key=lambda x: x["pickup_time"])
+        out.append({"driver_id": d["id"], "name": d["name"], "vehicle": d["vehicle"], "seats": d["seats"],
+                    "wheelchair_spots": d["wheelchair_spots"], "phone": d.get("phone"),
+                    "working": shift is not None, "shift": f"{shift[0]}-{shift[1]}" if shift else "day off",
+                    "rides": [{k: x[k] for k in ("ride_id", "pickup_time", "eta", "from", "to")} for x in rides]})
+    return {"date": day, "drivers": out}
+
+
+def list_patients(group_home: str | None = None) -> dict:
+    s = get_store()
+    home = _find(s.homes, group_home, "group home") if group_home else None
+    out = [{"patient_id": p["id"], "name": p["name"], "mobility": p["mobility"],
+            "group_home": s.homes.get(p["group_home_id"], {}).get("name", p["group_home_id"])}
+           for p in s.patients.values() if not home or p["group_home_id"] == home["id"]]
+    return {"count": len(out), "patients": sorted(out, key=lambda x: x["name"])}
+
+
+def list_places() -> dict:
+    s = get_store()
+    return {
+        "group_homes": [{"id": h["id"], "name": h["name"], "address": h["address"], "phone": h.get("phone")}
+                        for h in s.homes.values()],
+        "clinics": [{"id": c["id"], "name": c["name"], "address": c["address"], "phone": c.get("phone"),
+                     "accessibility": c.get("accessibility")} for c in s.clinics.values()],
+        "travel_times_assumed": [f"{s.homes[h]['name']} → {s.clinics[c]['name']}" for h, c in sorted(s.assumed_travel)
+                                 if h in s.homes and c in s.clinics],
+    }
 
 
 # ---------------------------------------------------------------- planning agent
@@ -970,12 +1288,14 @@ def board(date: str = "today") -> dict:
     s = get_store()
     today = s.today.isoformat()
     day = _day(date)
-    appts = [a for a in _sorted_appts() if a["date"] == day]
+    appts = [a for a in _sorted_appts(include_cancelled=True) if a["date"] == day]
     if day == today:
         alerts = rides_needing_attention()["alerts"]
     else:  # a future day: only missing rides matter yet
         alerts = []
         for a in appts:
+            if _appt_cancelled(a):
+                continue
             name = _patient_of(a)["name"]
             for leg, kind, text in (("to", "no_ride_to_appointment", f"has no ride to the {a['start']} appointment."),
                                     ("from", "no_ride_home", f"has no ride home after the {a['start']} appointment.")):
@@ -1090,6 +1410,75 @@ TOOL_SPECS = [
          "appointment_id": _APPT,
          "confirmed_by": {"type": "string", "description": "Who confirmed, e.g. 'Lakeside Eye Care front desk'."}},
          "required": ["appointment_id", "confirmed_by"]}},
+    {"name": "add_group_home",
+     "description": "Add a new group home (where patients live). Travel times start as an assumed 20 minutes until set.",
+     "parameters": {"type": "object", "properties": {
+         "name": {"type": "string"}, "address": {"type": "string"}, "phone": {"type": "string"}},
+         "required": ["name", "address"]}},
+    {"name": "add_clinic",
+     "description": "Add a new clinic or medical office. Travel times start as an assumed 20 minutes until set.",
+     "parameters": {"type": "object", "properties": {
+         "name": {"type": "string"}, "address": {"type": "string"}, "phone": {"type": "string"},
+         "accessibility": {"type": "string", "description": "e.g. 'ramp at side entrance'."}},
+         "required": ["name", "address"]}},
+    {"name": "set_travel_time",
+     "description": "Set the real driving time in minutes between a group home and a clinic.",
+     "parameters": {"type": "object", "properties": {
+         "group_home": {"type": "string"}, "clinic": {"type": "string"}, "minutes": {"type": "integer"}},
+         "required": ["group_home", "clinic", "minutes"]}},
+    {"name": "add_driver",
+     "description": "Add a new driver with their vehicle and usual shift.",
+     "parameters": {"type": "object", "properties": {
+         "name": {"type": "string"},
+         "vehicle": {"type": "string", "enum": ["car", "wheelchair van"]},
+         "shift_start": {"type": "string", "description": "24-hour HH:MM."},
+         "shift_end": {"type": "string", "description": "24-hour HH:MM."},
+         "seats": {"type": "integer", "description": "Passenger seats. Default 3."},
+         "wheelchair_spots": {"type": "integer", "description": "Wheelchair spaces (vans only). Default 1 for a van."},
+         "phone": {"type": "string"}},
+         "required": ["name", "vehicle", "shift_start", "shift_end"]}},
+    {"name": "update_patient",
+     "description": "Change a patient's details: name, group home, mobility, accessibility notes or family contact. Only send what changes.",
+     "parameters": {"type": "object", "properties": {
+         "patient": {"type": "string", "description": "Who to change: name (or part of it) or id."},
+         "name": {"type": "string"}, "group_home": {"type": "string"},
+         "mobility": {"type": "string", "enum": ["none", "walker", "wheelchair"]},
+         "accessibility_notes": {"type": "string"}, "family_contact_name": {"type": "string"},
+         "family_contact_relation": {"type": "string"}, "family_contact_phone": {"type": "string"}},
+         "required": ["patient"]}},
+    {"name": "cancel_appointment",
+     "description": "Cancel an appointment that is off. Its booked rides are cancelled too, freeing the drivers.",
+     "parameters": {"type": "object", "properties": {
+         "appointment_id": _APPT, "reason": {"type": "string"}},
+         "required": ["appointment_id", "reason"]}},
+    {"name": "reschedule_appointment",
+     "description": "Move an appointment to a new date, time or clinic. Old rides are cancelled; offer to book new ones.",
+     "parameters": {"type": "object", "properties": {
+         "appointment_id": _APPT,
+         "date": {"type": "string", "description": "New date: today, tomorrow or YYYY-MM-DD. Leave out to keep."},
+         "start": {"type": "string", "description": "New start HH:MM. Leave out to keep."},
+         "end": {"type": "string", "description": "New end HH:MM. Leave out to keep the same length."},
+         "clinic": {"type": "string", "description": "New clinic. Leave out to keep."},
+         "reason": {"type": "string"}},
+         "required": ["appointment_id"]}},
+    {"name": "change_ride",
+     "description": "Give a booked ride to a different driver and/or a new pickup time, in one step. If the change won't work, the original ride stays.",
+     "parameters": {"type": "object", "properties": {
+         "ride_id": {"type": "string"}, "driver": {"type": "string", "description": "New driver name or id."},
+         "pickup_time": {"type": "string", "description": "New pickup HH:MM."},
+         "reason": {"type": "string"}},
+         "required": ["ride_id"]}},
+    {"name": "list_drivers",
+     "description": "Every driver for a day: vehicle, seats, phone, whether they're working, their hours and the rides they have.",
+     "parameters": {"type": "object", "properties": {
+         "date": {"type": "string", "description": "today, tomorrow or YYYY-MM-DD. Default today."}}}},
+    {"name": "list_patients",
+     "description": "All patients, or those at one group home, with their mobility.",
+     "parameters": {"type": "object", "properties": {
+         "group_home": {"type": "string", "description": "Optional group home name to filter by."}}}},
+    {"name": "list_places",
+     "description": "All group homes and clinics with addresses and phone numbers, and which travel times are only assumed.",
+     "parameters": {"type": "object", "properties": {}}},
     {"name": "plan_day",
      "description": "PLANNING: propose a driver and times for every ride still missing on a day, and say why each driver was chosen. Books nothing.",
      "parameters": {"type": "object", "properties": {
@@ -1121,6 +1510,17 @@ TOOLS = {
     "move_affected_rides": move_affected_rides,
     "confirm_ride": confirm_ride,
     "confirm_appointment": confirm_appointment,
+    "add_group_home": add_group_home,
+    "add_clinic": add_clinic,
+    "set_travel_time": set_travel_time,
+    "add_driver": add_driver,
+    "update_patient": update_patient,
+    "cancel_appointment": cancel_appointment,
+    "reschedule_appointment": reschedule_appointment,
+    "change_ride": change_ride,
+    "list_drivers": list_drivers,
+    "list_patients": list_patients,
+    "list_places": list_places,
     "plan_day": plan_day,
     "book_plan": book_plan,
     "check_schedule": check_schedule,
