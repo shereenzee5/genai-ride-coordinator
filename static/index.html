@@ -85,6 +85,9 @@
   .s-dropped_off { background: var(--brand-soft); color: var(--brand); }
   .s-home_safe { background: var(--ok-soft); color: var(--ok); }
   .s-none { background: var(--bad-soft); color: var(--bad); }
+  .confirmed { margin-top: 4px; font-size: 11.5px; color: var(--ok); }
+  .appt-ok { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); margin-left: 6px; vertical-align: 1px; }
+  .driver-notes { margin-bottom: 12px; padding: 8px 11px; border-radius: 9px; background: var(--info-soft); color: var(--info); font-size: 13px; }
   .cancelled { margin-top: 5px; font-size: 11.5px; color: var(--muted); text-decoration: none; font-style: italic; }
   .empty { color: var(--muted); text-align: center; padding: 30px 0; }
 
@@ -119,6 +122,8 @@
       <button class="chip">Book George Novak a ride to his appointment</button>
       <button class="chip">Is anyone not confirmed home safe?</button>
       <button class="chip">Check today's schedule for problems</button>
+      <button class="chip">Add a new patient</button>
+      <button class="chip">Marcus Lee is off tomorrow</button>
     </div>
     <form id="form">
       <input id="input" autocomplete="off" placeholder="e.g. Book a ride home for Ruth Alvarez" aria-label="Message">
@@ -148,6 +153,9 @@ let boardDay = "today";
 // How each tool shows up in the agent's step trail (planning / acting / checking).
 const STEP = {
   plan_day: ["Plan", "plan"], book_plan: ["Book plan", "act"], check_schedule: ["Self-check", "check"],
+  add_patient: ["Add patient", "act"], add_appointment: ["Add appointment", "act"],
+  update_driver_schedule: ["Change driver hours", "act"], confirm_ride: ["Confirm ride", "act"],
+  confirm_appointment: ["Confirm appointment", "act"],
   book_ride: ["Book ride", "act"], cancel_ride: ["Cancel ride", "act"], update_ride_status: ["Update status", "act"],
   find_available_drivers: ["Find drivers", ""], estimate_trip: ["Estimate trip", ""], list_appointments: ["Look up appointments", ""],
   get_patient: ["Look up patient", ""], rides_needing_attention: ["Check alerts", ""],
@@ -222,7 +230,8 @@ function legHtml(label, ride, cancelled) {
   }
   return `<div class="leg"><div class="label">${label}</div>
     <div class="detail">${esc(ride.driver)} · pickup ${esc(ride.pickup_time)} · ETA ${esc(ride.eta)}</div>
-    <span class="badge s-${esc(ride.status)}">${esc(ride.status_label)}</span> <span class="time">${esc(ride.ride_id)}</span></div>`;
+    <span class="badge s-${esc(ride.status)}">${esc(ride.status_label)}</span> <span class="time">${esc(ride.ride_id)}</span>
+    ${ride.confirmed ? `<div class="confirmed">✓ Confirmed by ${esc(ride.confirmed_by)}</div>` : ""}</div>`;
 }
 
 async function loadBoard() {
@@ -232,6 +241,9 @@ async function loadBoard() {
     const d = new Date(data.date + "T12:00:00");
     $("board-date").textContent = d.toLocaleDateString(undefined, {weekday: "long", day: "numeric", month: "long"}) + (data.is_today ? " · as of " + data.now : "");
     let html = "";
+    if (data.driver_notes && data.driver_notes.length) {
+      html += '<div class="driver-notes"><strong>Driver changes:</strong> ' + data.driver_notes.map(esc).join(" · ") + "</div>";
+    }
     if (data.alerts.length) {
       html += '<div class="alerts">' + data.alerts.map((a) =>
         `<div class="alert ${a.severity}"><span>${a.severity === "high" ? "⚠" : "•"}</span><span>${esc(a.message)}</span></div>`).join("") + "</div>";
@@ -244,7 +256,7 @@ async function loadBoard() {
       <div class="appt">
         <div class="appt-top">
           <strong>${esc(a.patient)}${NEED[a.mobility] ? `<span class="need">${NEED[a.mobility]}</span>` : ""}</strong>
-          <span class="time">${esc(a.start)}–${esc(a.end)}</span>
+          <span class="time">${a.appointment_confirmed ? `<span class="appt-ok" title="Confirmed by ${esc(a.appointment_confirmed.by)}">Appt confirmed</span> ` : ""}${esc(a.start)}–${esc(a.end)}</span>
         </div>
         <div class="meta">${esc(a.group_home)} → ${esc(a.clinic)} · ${esc(a.reason)} · ${esc(a.appointment_id)}</div>
         <div class="legs">${legHtml("To appointment", a.ride_to_appointment, a.cancelled_to_appointment)}${legHtml("Home", a.ride_home, a.cancelled_home)}</div>
@@ -273,7 +285,7 @@ document.querySelectorAll(".daytabs button").forEach((b) => b.addEventListener("
 $("form").addEventListener("submit", (e) => { e.preventDefault(); send($("input").value); });
 $("chips").addEventListener("click", (e) => { if (e.target.classList.contains("chip")) send(e.target.textContent); });
 $("reset").addEventListener("click", async () => {
-  if (!confirm("Reset all rides (today and tomorrow) to the original sample data?")) return;
+  if (!confirm("Reset to the original sample data? This removes added patients, appointments, driver changes and confirmations too.")) return;
   await fetch("/api/reset", {method: "POST"});
   loadBoard();
 });

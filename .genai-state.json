@@ -6,7 +6,7 @@
   "model": "gemini-flash-lite-latest",
   "created": "2026-12-05T03:32:35+00:00",
   "status": "tested",
-  "tests": "39 passed",
+  "tests": "50 passed",
   "source_files": [
     ".env.example",
     ".gitignore",
@@ -28,11 +28,12 @@
     "tests/test_app.py",
     "tools.py"
   ],
-  "fingerprint": "159ed040e8d163ecc54c53126e48211be8867a29412219085a6672376e5f73a8",
-  "updated": "2026-12-10T22:34:25+00:00",
+  "fingerprint": "513ae30c866d860344eafe45f4c88810511504c7572f88bf9cddf56cb4ac0585",
+  "updated": "2026-12-20T02:19:48+00:00",
   "changes": [
     "2026-12-04: added ride cancelling (cancel_ride tool, board shows cancelled rides)",
-    "2026-12-10: added Plan the day (plan_day, book_plan with approval, check_schedule self-check), Today/Tomorrow board switch, agent steps shown in chat"
+    "2026-12-10: added Plan the day (plan_day, book_plan with approval, check_schedule self-check), Today/Tomorrow board switch, agent steps shown in chat",
+    "2026-12-19: add patients and appointments, driver hours / days off with approved one-step ride moving, ride and appointment confirmations; rides for added appointments survive the day change; step limit 10"
   ],
   "visibility": "public"
 }

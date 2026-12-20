@@ -1,3 +1,5 @@
+> **Change 2026-12-19:** Staff can now **add patients and appointments**, **change a driver's hours or give them a day off** (RideCare lists the rides that no longer fit and, once you say yes, moves them to other drivers in one step), and **record confirmations**: a ride confirmed with the patient or family, and an appointment confirmed by the clinic. These are saved in `state/custom.json`; **Reset demo** clears them.
+>
 > **Change 2026-12-10:** Added **Plan the day**. Ask "Plan tomorrow's rides": the agent proposes a driver and times for every missing ride (with a reason for each choice), waits for your approval, books them, then runs a self-check on the finished schedule. The board has a Today / Tomorrow switch, and every reply shows the agent's steps.
 >
 > **Change 2026-12-04:** Added ride cancelling. Ask RideCare to cancel a ride that hasn't started (a reason is required); the driver is freed, the board shows what was cancelled and why, and the patient is flagged as needing a new ride.
@@ -25,6 +27,12 @@ All patients, drivers, clinics and phone numbers in `data/` are **fictional**.
 ## Try asking
 - "Plan tomorrow's rides" (then "Yes, book them")
 - "Check today's schedule for problems"
+- "Add a new patient: Nora Bell, she lives at Willow Creek House and uses a walker"
+- "Add an appointment for Nora tomorrow at Riverside Family Clinic, 11:30 to 12:15, and book her rides"
+- "Sam Ortiz is off tomorrow" (then "Yes, move them")
+- "Elena Brooks can work until 16:00 tomorrow"
+- "Nora's son confirmed her ride to the clinic"
+- "The Heart Center front desk confirmed Ruth Alvarez's appointment tomorrow"
 - "Who still needs a ride today?"
 - "Book George Novak a ride to his appointment, and one home."
 - "Mark Walter Kim's ride home as home safe."
@@ -61,8 +69,8 @@ Then open http://localhost:8000. Next time, you only need the last two commands
 | File | What it is |
 |---|---|
 | `app.py` | Web server: page, `/api/health`, `/api/chat`, `/api/board` |
-| `agent.py` | The AI loop: sends the chat to Gemini and runs the tools it asks for (max 6 rounds) |
-| `tools.py` | The 11 actions the AI can take (including plan, book plan and self-check), with all the booking safety checks |
+| `agent.py` | The AI loop: sends the chat to Gemini and runs the tools it asks for (max 10 rounds) |
+| `tools.py` | The 17 actions the AI can take (booking, planning, self-check, patients, driver hours, confirmations), with all the booking safety checks |
 | `instructions.md` | The assistant's rules, tone and limits |
 | `data/` | Fictional sample patients, group homes, clinics, drivers, travel times, appointments, rides |
 | `static/index.html` | The chat and the Today's Rides board |

@@ -211,7 +211,7 @@ def test_chat_passes_history(client, monkeypatch):
 
 
 def test_chat_stops_after_max_tool_rounds(client, monkeypatch):
-    fake = FakeAI(*[tool_call("rides_needing_attention")] * 10)
+    fake = FakeAI(*[tool_call("rides_needing_attention")] * (agent.MAX_TOOL_ROUNDS + 5))
     monkeypatch.setattr(agent, "make_client", lambda: fake)
     r = client.post("/api/chat", json={"message": "loop forever"}).json()
     assert "too many steps" in r["reply"]
@@ -395,3 +395,131 @@ def test_chat_plans_then_books_then_checks(client, monkeypatch):
     assert [t["name"] for t in r["tools_used"]] == ["book_plan", "check_schedule"]
     assert all(t["ok"] for t in r["tools_used"])
     assert tools.check_schedule("tomorrow")["passed"]
+
+
+# ------------------------------------------------------------------ staff updates (patients, driver hours, confirmations)
+
+def test_add_patient_then_appointment_then_book():
+    r = tools.add_patient("Nora Bell", "Willow", "wheelchair", "Uses a power chair",
+                          "Sam Bell", "son", "555-0199")
+    assert r["added"] and r["patient"]["patient_id"] == "P9"
+    assert r["patient"]["group_home"] == "Willow Creek House"
+    a = tools.add_appointment("Nora", "Heart", "tomorrow", "10:00", "10:45", "Follow-up visit")
+    assert a["added"] and a["appointment"]["appointment_id"] == "A14"
+    assert a["appointment"]["ride_to_appointment"] is None
+    # she uses a wheelchair, so only a wheelchair van can take her
+    assert "error" in tools.book_ride("A14", "to", "D2")
+    assert "off shift" in tools.book_ride("A14", "to", "D3")["error"]  # Marcus starts at 10:00
+    assert tools.book_ride("A14", "to", "D1")["booked"]
+
+
+def test_add_patient_checks_input():
+    assert "error" in tools.call_tool("add_patient", {"name": "Dorothy Hayes", "group_home": "GH1", "mobility": "none"})
+    assert "error" in tools.call_tool("add_patient", {"name": "New Person", "group_home": "Nowhere", "mobility": "none"})
+    assert "error" in tools.call_tool("add_patient", {"name": "New Person", "group_home": "GH1", "mobility": "skates"})
+
+
+def test_add_appointment_checks_input():
+    assert "error" in tools.call_tool("add_appointment", {"patient": "Ruth", "clinic": "C1", "date": "tomorrow",
+                                                         "start": "11:00", "end": "10:00"})
+    # Ruth already has 10:30-11:15 tomorrow
+    assert "error" in tools.call_tool("add_appointment", {"patient": "Ruth", "clinic": "C1", "date": "tomorrow",
+                                                         "start": "11:00", "end": "11:30"})
+    assert "error" in tools.call_tool("add_appointment", {"patient": "Ruth", "clinic": "C1", "date": "yesterday",
+                                                         "start": "11:00", "end": "11:30"})
+
+
+def test_added_patient_survives_restart_and_reset_clears_it():
+    tools.add_patient("Nora Bell", "GH3", "none")
+    tools.add_appointment("Nora", "C1", "tomorrow", "09:00", "09:30")
+    state = tools.get_store().state_dir
+    tools.reset_store(state_dir=state, now=DAY)  # like restarting the app
+    assert tools.get_patient("Nora")["name"] == "Nora Bell"
+    assert tools.list_appointments("tomorrow", patient="Nora")["count"] == 1
+    tools.get_store().reset()
+    assert "error" in tools.call_tool("get_patient", {"patient": "Nora"})
+
+
+def test_rides_for_added_appointments_survive_the_next_day():
+    tools.add_patient("Nora Bell", "GH3", "none")
+    tools.add_appointment("Nora", "C1", "tomorrow", "09:00", "09:30")
+    tools.book_ride("A14", "to", "D2")
+    tools.book_ride("A6", "to", "D3")  # a sample appointment: starts fresh tomorrow
+    state = tools.get_store().state_dir
+    tools.reset_store(state_dir=state, now=datetime(2026, 12, 5, 7, 0))
+    ids = {r["appointment_id"] for r in tools.get_store().rides}
+    assert "A14" in ids
+    assert tools.list_appointments(patient="George")["appointments"][0]["ride_to_appointment"] is None
+
+
+def test_driver_day_off_blocks_bookings_and_lists_affected_rides():
+    tools.book_plan("tomorrow", approved=True)
+    r = tools.update_driver_schedule("Priya", "tomorrow", day_off=True)
+    assert r["working"] is False and r["shift"] == "day off"
+    assert {x["patient"] for x in r["rides_that_no_longer_fit"]} >= {"Evelyn Price", "Walter Kim", "George Novak"}
+    assert not tools.check_schedule("tomorrow")["passed"]
+    reasons = {d["driver_id"]: d["reason"] for d in tools.find_available_drivers("A13", "to")["unavailable"]}
+    assert "day off" in reasons.get("D2", "")
+    # back to normal: the schedule is fine again
+    tools.update_driver_schedule("D2", "tomorrow", back_to_normal=True)
+    assert tools.check_schedule("tomorrow")["passed"]
+
+
+def test_driver_new_hours():
+    r = tools.update_driver_schedule("Elena", "tomorrow", shift_end="17:00")
+    assert r["shift"] == "07:00-17:00" and r["usual_shift"] == "07:00-13:00"
+    p = tools.plan_day("tomorrow")  # Elena can now take afternoon rides too
+    assert p["cannot_plan"] == []
+    assert "error" in tools.call_tool("update_driver_schedule", {"driver": "D4", "date": "tomorrow",
+                                                                "shift_start": "18:00", "shift_end": "17:00"})
+    assert "error" in tools.call_tool("update_driver_schedule", {"driver": "D4", "date": "tomorrow"})
+
+
+def test_board_shows_driver_changes(client):
+    tools.update_driver_schedule("Marcus", "tomorrow", day_off=True)
+    board = client.get("/api/board?date=tomorrow").json()
+    assert board["driver_notes"] == ["Marcus Lee: day off"]
+    assert client.get("/api/board").json()["driver_notes"] == []
+
+
+def test_confirm_ride_and_appointment(client):
+    r = tools.confirm_ride("R4", "Walter's son")
+    assert r["confirmed"] and r["ride"]["confirmed_by"] == "Walter's son"
+    assert "error" in tools.confirm_ride("R1", "anyone")  # already at the clinic
+    assert "error" in tools.call_tool("confirm_ride", {"ride_id": "R4", "confirmed_by": ""})
+    a = tools.confirm_appointment("A12", "Springfield Heart Center front desk")
+    assert a["confirmed"]
+    board = client.get("/api/board?date=tomorrow").json()
+    ruth = next(x for x in board["appointments"] if x["appointment_id"] == "A12")
+    assert ruth["appointment_confirmed"]["by"] == "Springfield Heart Center front desk"
+    walter = next(x for x in client.get("/api/board").json()["appointments"] if x["appointment_id"] == "A2")
+    assert walter["ride_home"]["confirmed"] is True
+
+
+def test_chat_adds_a_patient(client, monkeypatch):
+    fake = FakeAI(
+        {"text": "", "raw": None, "tool_calls": [{"name": "add_patient", "args": {
+            "name": "Nora Bell", "group_home": "Willow Creek", "mobility": "walker"}}]},
+        answer("Added Nora Bell at Willow Creek House. Would you like to add an appointment?"),
+    )
+    monkeypatch.setattr(agent, "make_client", lambda: fake)
+    r = client.post("/api/chat", json={"message": "Add Nora Bell, she lives at Willow Creek and uses a walker"}).json()
+    assert r["tools_used"][0] == {"name": "add_patient", "args": {"name": "Nora Bell", "group_home": "Willow Creek",
+                                                                  "mobility": "walker"}, "ok": True}
+    assert "Adding a patient" in fake.calls[0]["system"]
+
+
+def test_move_affected_rides_needs_approval_then_moves_them():
+    tools.book_plan("tomorrow", approved=True)
+    assert "error" in tools.move_affected_rides("Priya", "tomorrow")  # not approved: nothing happens
+    tools.update_driver_schedule("Priya", "tomorrow", day_off=True)
+    r = tools.move_affected_rides("Priya", "tomorrow", approved=True)
+    moved = {(m["patient"], m["leg"]) for m in r["moved"]}
+    assert ("Evelyn Price", "to appointment") in moved
+    assert all(m["driver_id"] != "D2" for m in r["moved"])
+    # whatever couldn't be moved keeps its old booking, so it's still visible as a problem
+    for s in r["could_not_move"]:
+        assert any(x["id"] == s["ride_id"] and x["status"] == "scheduled" for x in tools.get_store().rides)
+    issues = tools.check_schedule("tomorrow")["issues"]
+    assert len(issues) == len(r["could_not_move"])
+    assert not any("no ride" in i["problem"] for i in issues)  # nobody was left without a booking

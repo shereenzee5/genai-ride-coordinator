@@ -20,7 +20,7 @@ import tools
 BASE = Path(__file__).parent
 load_dotenv(BASE / ".env")
 
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 10
 MAX_HISTORY = 12
 DEFAULT_MODEL = "gemini-flash-lite-latest"
 RETRY_STATUSES = {429, 500, 502, 503, 504}
